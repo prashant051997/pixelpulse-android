@@ -58,6 +58,9 @@ jobs:
       - name: Assemble debug APK
         run: ./gradlew --no-daemon assembleDebug
 
+      - name: Compile instrumentation startup smoke test
+        run: ./gradlew --no-daemon assembleDebugAndroidTest
+
       - name: Verify debug APK exists
         run: ls -lh app/build/outputs/apk/debug/*.apk
 

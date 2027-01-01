@@ -1,8 +1,11 @@
 package com.pixelpulse.android.island
 
+import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
+import android.hardware.display.DisplayManager
 import android.os.Build
+import android.view.Display
 import android.view.DisplayCutout
 import android.view.Surface
 import android.view.WindowInsets
@@ -13,6 +16,13 @@ import com.pixelpulse.android.core.layout.DisplayGeometrySnapshot
 /**
  * Reads runtime display bounds, density, rotation, status bar inset, and DisplayCutout
  * bounding rects using public Android APIs (never hardcoding Pixel 10 coordinates).
+ *
+ * Safe for both visual (`Activity` / `WindowContext`) and non-visual (`Application`) contexts:
+ * - Always resolves the default display and its rotation via [DisplayManager.getDisplay]
+ *   instead of calling `context.display` or `windowManager.defaultDisplay` on a non-visual
+ *   `Application` context (which throws `UnsupportedOperationException` on Android 11+ / Pixel 10).
+ * - On API 30+, derives a display-associated context via [Context.createDisplayContext]
+ *   before querying [WindowManager.getCurrentWindowMetrics] when [context] is non-visual.
  */
 object DisplayGeometryReader {
 
@@ -20,7 +30,12 @@ object DisplayGeometryReader {
         context: Context,
         overrideWindowInsets: WindowInsets? = null
     ): DisplayGeometrySnapshot {
-        val resources = context.resources
+        val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        val defaultDisplay: Display? = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
+        val rotationDegrees = rotationConstantToDegrees(defaultDisplay?.rotation ?: Surface.ROTATION_0)
+
+        val metricsContext: Context = resolveDisplayContext(context, defaultDisplay)
+        val resources = metricsContext.resources
         val dm = resources.displayMetrics
         val density = dm.density
         val densityDpi = dm.densityDpi
@@ -31,10 +46,9 @@ object DisplayGeometryReader {
             ?.let(resources::getDimensionPixelSize)
             ?: (24f * density).toInt()
 
-        val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val rotationDegrees = readRotationDegrees(context, windowManager)
+        val windowManager = metricsContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
 
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && windowManager != null) {
             val metrics = windowManager.currentWindowMetrics
             val bounds = metrics.bounds
             val insets = overrideWindowInsets ?: metrics.windowInsets
@@ -96,21 +110,20 @@ object DisplayGeometryReader {
         }
     }
 
-    private fun readRotationDegrees(context: Context, windowManager: WindowManager): Int {
-        val rotation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching { context.display.rotation }.getOrElse {
-                @Suppress("DEPRECATION")
-                windowManager.defaultDisplay.rotation
-            }
+    internal fun rotationConstantToDegrees(rotation: Int): Int = when (rotation) {
+        Surface.ROTATION_90 -> 90
+        Surface.ROTATION_180 -> 180
+        Surface.ROTATION_270 -> 270
+        else -> 0
+    }
+
+    private fun resolveDisplayContext(context: Context, defaultDisplay: Display?): Context {
+        if (context is Activity) return context
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && context.isUiContext) return context
+        return if (defaultDisplay != null) {
+            context.createDisplayContext(defaultDisplay)
         } else {
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay.rotation
-        }
-        return when (rotation) {
-            Surface.ROTATION_90 -> 90
-            Surface.ROTATION_180 -> 180
-            Surface.ROTATION_270 -> 270
-            else -> 0
+            context
         }
     }
 }
