@@ -1,0 +1,34 @@
+# Gradle & build outputs
+.gradle/
+**/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Local IDE / SDK configuration
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# Keystores & secrets (never commit)
+*.jks
+*.keystore
+*.p12
+*.pem
+key.properties
+secrets.properties
+google-services.json
+.env
+.env.*
+
+# Logs & temporary files
+*.log
+*.hprof
+captures/
+.cxx/
+.externalNativeBuild/
+
+# Android generated files
+*.apk
+*.aab
+*.ap_
+*.dex

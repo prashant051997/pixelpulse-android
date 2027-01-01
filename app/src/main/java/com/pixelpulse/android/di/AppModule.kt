@@ -1,0 +1,79 @@
+package com.pixelpulse.android.di
+
+import android.content.Context
+import com.pixelpulse.android.automation.AutomationEngine
+import com.pixelpulse.android.core.events.EventRouter
+import com.pixelpulse.android.core.registry.FeatureFlagRepository
+import com.pixelpulse.android.core.registry.InMemoryFeatureFlagRepository
+import com.pixelpulse.android.intelligence.AndroidKeystoreApiKeyStore
+import com.pixelpulse.android.intelligence.ApiKeyStore
+import com.pixelpulse.android.intelligence.CloudConsentManager
+import com.pixelpulse.android.intelligence.GeminiCloudProvider
+import com.pixelpulse.android.intelligence.IntelligenceRouter
+import com.pixelpulse.android.intelligence.LocalIntelligenceProvider
+import com.pixelpulse.android.intelligence.MlKitGeminiNanoProvider
+import com.pixelpulse.android.intelligence.OptionalGeminiCloudProvider
+import com.pixelpulse.android.island.OverlayController
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+object AppModule {
+
+    @Provides
+    @Singleton
+    fun provideFeatureFlagRepository(): FeatureFlagRepository =
+        InMemoryFeatureFlagRepository()
+
+    @Provides
+    @Singleton
+    fun provideEventRouter(): EventRouter = EventRouter()
+
+    @Provides
+    @Singleton
+    fun provideAutomationEngine(): AutomationEngine = AutomationEngine()
+
+    @Provides
+    @Singleton
+    fun provideLocalIntelligenceProvider(): LocalIntelligenceProvider =
+        MlKitGeminiNanoProvider()
+
+    @Provides
+    @Singleton
+    fun provideApiKeyStore(
+        @ApplicationContext context: Context
+    ): ApiKeyStore = AndroidKeystoreApiKeyStore(context)
+
+    @Provides
+    @Singleton
+    fun provideGeminiCloudProvider(
+        apiKeyStore: ApiKeyStore
+    ): GeminiCloudProvider = OptionalGeminiCloudProvider(apiKeyStore)
+
+    @Provides
+    @Singleton
+    fun provideCloudConsentManager(): CloudConsentManager = CloudConsentManager()
+
+    @Provides
+    @Singleton
+    fun provideIntelligenceRouter(
+        localProvider: LocalIntelligenceProvider,
+        cloudProvider: GeminiCloudProvider,
+        consentManager: CloudConsentManager
+    ): IntelligenceRouter = IntelligenceRouter(
+        localProvider = localProvider,
+        cloudProvider = cloudProvider,
+        consentManager = consentManager
+    )
+
+    @Provides
+    @Singleton
+    fun provideOverlayController(
+        @ApplicationContext context: Context
+    ): OverlayController = OverlayController(context)
+}
