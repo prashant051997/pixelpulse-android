@@ -62,9 +62,15 @@ class LauncherIconResourcesTest {
         val notifications = FeatureRegistry.get(FeatureId.NOTIFICATIONS)
         assertFalse("Notifications must default to disabled", notifications.defaultEnabled)
         assertTrue("Notifications must be marked privacy-sensitive", notifications.privacySensitive)
-        assertTrue(
-            "Unimplemented notifications must not claim ACTIVE status",
-            notifications.status != FeatureStatus.ACTIVE
+        assertEquals(
+            "Implemented notifications must be backed by :island",
+            ":island",
+            notifications.gradleModule
+        )
+        assertEquals(
+            "Implemented notifications now have ACTIVE status while defaulting OFF",
+            FeatureStatus.ACTIVE,
+            notifications.status
         )
 
         val pulseShelf = FeatureRegistry.get(FeatureId.PULSE_SHELF)

@@ -12,6 +12,8 @@ import com.pixelpulse.android.core.events.EventRouter
 import com.pixelpulse.android.core.events.IslandRoutingState
 import com.pixelpulse.android.core.events.PulseEvent
 import com.pixelpulse.android.core.layout.OverlayPlacement
+import com.pixelpulse.android.core.notifications.NotificationConversationGroup
+import com.pixelpulse.android.core.notifications.NotificationPrivacyPreferences
 import com.pixelpulse.android.core.registry.FeatureFlagRepository
 import com.pixelpulse.android.core.registry.FeatureId
 import com.pixelpulse.android.intelligence.ApiKeyStore
@@ -25,8 +27,13 @@ import com.pixelpulse.android.intelligence.IntelligenceRouter
 import com.pixelpulse.android.intelligence.LocalAvailabilityStatus
 import com.pixelpulse.android.intelligence.LocalIntelligenceProvider
 import com.pixelpulse.android.intelligence.LocalModelState
+import com.pixelpulse.android.intelligence.NanoCapabilityState
+import com.pixelpulse.android.intelligence.NanoCapabilityStatus
+import com.pixelpulse.android.intelligence.OnDeviceSummarizationEngine
 import com.pixelpulse.android.island.AppearancePreferencesStore
 import com.pixelpulse.android.island.DisplayGeometryReader
+import com.pixelpulse.android.island.NotificationAccessHelper
+import com.pixelpulse.android.island.NotificationIntelligenceRepository
 import com.pixelpulse.android.island.OverlayController
 import com.pixelpulse.android.island.OverlayInteractionCallbacks
 import com.pixelpulse.android.island.OverlayPermissionHelper
@@ -47,6 +54,13 @@ data class PixelPulseUiState(
     val overlayState: OverlayRuntimeState = OverlayRuntimeState(),
     val appearance: AppearancePreferences = AppearancePreferences(),
     val geometryPlacement: OverlayPlacement? = null,
+    val nanoCapability: NanoCapabilityStatus = NanoCapabilityStatus(
+        state = NanoCapabilityState.CHECKING,
+        detail = "Not checked yet."
+    ),
+    val hasNotificationAccess: Boolean = false,
+    val notificationPreferences: NotificationPrivacyPreferences = NotificationPrivacyPreferences(),
+    val notificationGroups: List<NotificationConversationGroup> = emptyList(),
     val localAiStatus: LocalAvailabilityStatus = LocalAvailabilityStatus(
         state = LocalModelState.NOT_CHECKED,
         detail = "Not checked yet."
@@ -60,16 +74,18 @@ data class PixelPulseUiState(
 
 @HiltViewModel
 class PixelPulseViewModel @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val featureFlagRepository: FeatureFlagRepository,
     private val eventRouter: EventRouter,
     private val automationEngine: AutomationEngine,
+    private val summarizationEngine: OnDeviceSummarizationEngine,
     private val localIntelligenceProvider: LocalIntelligenceProvider,
     private val apiKeyStore: ApiKeyStore,
     private val consentManager: CloudConsentManager,
     private val intelligenceRouter: IntelligenceRouter,
     private val overlayController: OverlayController,
-    private val appearanceStore: AppearancePreferencesStore
+    private val appearanceStore: AppearancePreferencesStore,
+    private val notificationRepository: NotificationIntelligenceRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -77,6 +93,10 @@ class PixelPulseViewModel @Inject constructor(
             featureFlags = featureFlagRepository.flags.value,
             overlayState = overlayController.state.value,
             geometryPlacement = overlayController.state.value.lastPlacement,
+            nanoCapability = summarizationEngine.capability.value,
+            hasNotificationAccess = NotificationAccessHelper.isGranted(context),
+            notificationPreferences = notificationRepository.preferences.value,
+            notificationGroups = notificationRepository.groups.value,
             cloudConsentState = consentManager.state.value
         )
     )
@@ -102,6 +122,8 @@ class PixelPulseViewModel @Inject constructor(
             }
         })
         observeStreams()
+        // Non-blocking background availability probe — never delays startup.
+        checkLocalAiAvailability()
     }
 
     private fun observeStreams() {
@@ -133,6 +155,21 @@ class PixelPulseViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            summarizationEngine.capability.collect { cap ->
+                _uiState.update { it.copy(nanoCapability = cap) }
+            }
+        }
+        viewModelScope.launch {
+            notificationRepository.preferences.collect { prefs ->
+                _uiState.update { it.copy(notificationPreferences = prefs) }
+            }
+        }
+        viewModelScope.launch {
+            notificationRepository.groups.collect { groups ->
+                _uiState.update { it.copy(notificationGroups = groups) }
+            }
+        }
+        viewModelScope.launch {
             consentManager.state.collect { consent ->
                 _uiState.update { it.copy(cloudConsentState = consent) }
             }
@@ -151,6 +188,59 @@ class PixelPulseViewModel @Inject constructor(
 
     fun refreshOverlayPermissionAndGeometry() {
         overlayController.refreshPermission()
+        refreshNotificationAccess()
+    }
+
+    fun refreshNotificationAccess() {
+        val granted = NotificationAccessHelper.isGranted(context)
+        _uiState.update { it.copy(hasNotificationAccess = granted) }
+        if (!granted && _uiState.value.notificationPreferences.enabled) {
+            notificationRepository.updatePreferences { it.copy(enabled = false) }
+        }
+    }
+
+    fun openNotificationAccessSettings() {
+        runCatching {
+            context.startActivity(NotificationAccessHelper.buildSettingsIntent())
+        }.onFailure {
+            showBanner("Couldn't open notification settings on this device.")
+        }
+    }
+
+    fun setNotificationIntelligenceEnabled(enabled: Boolean) {
+        if (enabled && !NotificationAccessHelper.isGranted(context)) {
+            openNotificationAccessSettings()
+            showBanner("Allow Notification access first.")
+            return
+        }
+        notificationRepository.updatePreferences { it.copy(enabled = enabled) }
+    }
+
+    fun updateNotificationPreferences(transform: (NotificationPrivacyPreferences) -> NotificationPrivacyPreferences) {
+        notificationRepository.updatePreferences(transform)
+    }
+
+    fun togglePackageExclusion(packageName: String, exclude: Boolean) {
+        notificationRepository.updatePreferences { current ->
+            val updated = if (exclude) current.excludedPackages + packageName else current.excludedPackages - packageName
+            current.copy(excludedPackages = updated)
+        }
+    }
+
+    fun openOriginalNotification(conversationKey: String) {
+        val opened = notificationRepository.openOriginalNotification(conversationKey)
+        if (!opened) {
+            showBanner("Original notification is no longer available.")
+        }
+    }
+
+    fun dismissNotificationGroup(conversationKey: String) {
+        notificationRepository.dismissGroupLocally(conversationKey)
+        showBanner("Removed from PixelPulse. Original notification kept.")
+    }
+
+    fun requestSummaryForGroup(conversationKey: String) {
+        notificationRepository.requestSummaryForGroup(conversationKey)
     }
 
     fun refreshCameraDiagnostics() {
@@ -318,6 +408,13 @@ class PixelPulseViewModel @Inject constructor(
                     isCheckingLocalAi = false
                 )
             }
+        }
+    }
+
+    fun downloadNanoModel() {
+        viewModelScope.launch {
+            val result = summarizationEngine.downloadModel()
+            showBanner(result.detail)
         }
     }
 

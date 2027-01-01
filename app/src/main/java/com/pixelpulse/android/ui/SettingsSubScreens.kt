@@ -60,6 +60,7 @@ import com.pixelpulse.android.core.registry.FeatureRegistry
 import com.pixelpulse.android.core.registry.FeatureStatus
 import com.pixelpulse.android.core.theme.PixelPulseThemeDefaults
 import com.pixelpulse.android.intelligence.LocalModelState
+import com.pixelpulse.android.intelligence.NanoCapabilityState
 import com.pixelpulse.android.island.PulseIslandPreviewCard
 
 /**
@@ -99,8 +100,8 @@ fun PrivacyScreen(
                     )
                     listOf(
                         "No ads, no analytics trackers, and no hidden data collection.",
-                        "Your notifications, clipboard, passwords, codes, and payment details are never uploaded without asking you first.",
-                        "Cloud AI stays completely off unless you turn it on yourself.",
+                        "Your notifications, clipboard, passwords, codes, and payment details stay on your device.",
+                        "On-device Gemini Nano requires no API key, no Google account login, and makes no cloud AI calls.",
                         "Smart suggestions always wait for your tap before taking action.",
                         "No accessibility workarounds or hidden Android APIs."
                     ).forEach { line ->
@@ -117,18 +118,30 @@ fun PrivacyScreen(
 }
 
 /**
- * Simple, non-technical AI Preferences sub-screen.
+ * Simple, Pixel-native AI Preferences screen powered strictly by on-device Gemini Nano.
+ * Legacy optional cloud controls remain tucked inside Advanced settings.
  */
 @Composable
 fun AiPreferencesScreen(
     state: PixelPulseUiState,
-    onToggleCloudAi: (Boolean) -> Unit,
+    onCheckLocalAi: () -> Unit,
+    onDownloadNanoModel: () -> Unit,
     onToggleLocalAiFlag: (Boolean) -> Unit,
     onOpenAdvanced: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var showEnableCloudDialog by remember { mutableStateOf(false) }
+    val semantic = PixelPulseThemeDefaults.semanticColors
+    val capability = state.nanoCapability
+    val statusColor = when (capability.state) {
+        NanoCapabilityState.READY -> semantic.positive
+        NanoCapabilityState.DOWNLOAD_REQUIRED,
+        NanoCapabilityState.DOWNLOADING,
+        NanoCapabilityState.PROCESSING,
+        NanoCapabilityState.CHECKING -> semantic.warning
+        NanoCapabilityState.TEMPORARILY_UNAVAILABLE,
+        NanoCapabilityState.UNSUPPORTED -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
     LazyColumn(
         modifier = modifier
@@ -161,12 +174,12 @@ fun AiPreferencesScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "On-device AI",
+                                "On-device Gemini Nano",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                "Private processing directly on your phone whenever supported.",
+                                "Summarizes grouped conversations directly on your Pixel. No API key, no account, no cloud fallback.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -178,32 +191,92 @@ fun AiPreferencesScreen(
                         )
                     }
                     RowDivider()
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Memory, contentDescription = null, tint = statusColor, modifier = Modifier.size(20.dp))
                             Text(
-                                "Optional Gemini cloud AI",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                "Off by default. Always shows what would be sent and asks before uploading.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = capability.state.label,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = statusColor
                             )
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Switch(
-                            checked = state.cloudConsentState.cloudAiEnabled,
-                            onCheckedChange = { enable ->
-                                if (enable) showEnableCloudDialog = true else onToggleCloudAi(false)
-                            }
+                        Text(
+                            text = capability.detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (capability.state == NanoCapabilityState.DOWNLOADING && capability.totalBytesToDownload > 0L) {
+                            val progress = (capability.downloadedBytes.toFloat() / capability.totalBytesToDownload.toFloat()).coerceIn(0f, 1f)
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.fillMaxWidth(),
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                            )
+                        } else if (
+                            capability.state == NanoCapabilityState.CHECKING ||
+                            capability.state == NanoCapabilityState.DOWNLOADING ||
+                            capability.state == NanoCapabilityState.PROCESSING
+                        ) {
+                            androidx.compose.material3.LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                            )
+                        }
+                        Text(
+                            text = "Supported languages: English, Japanese, Korean",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onCheckLocalAi,
+                                enabled = !state.isCheckingLocalAi && capability.state != NanoCapabilityState.DOWNLOADING,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (state.isCheckingLocalAi) "Checking…" else "Check availability")
+                            }
+                            if (capability.state == NanoCapabilityState.DOWNLOAD_REQUIRED) {
+                                Button(
+                                    onClick = onDownloadNanoModel,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Download model")
+                                }
+                            }
+                        }
                     }
+                }
+            }
+        }
+
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "No API key • No account • Zero cloud fallback",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = semantic.positive
+                    )
+                    Text(
+                        "If on-device AI is unavailable, unsupported, or downloading, PixelPulse keeps your original notifications as they are without sending them anywhere.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -222,12 +295,12 @@ fun AiPreferencesScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "Advanced provider settings",
+                            "Advanced & developer tools",
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            "API key, runtime status check, and consent preview",
+                            "Runtime diagnostics, Test Lab, and legacy optional settings",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -236,31 +309,6 @@ fun AiPreferencesScreen(
                 }
             }
         }
-    }
-
-    if (showEnableCloudDialog) {
-        AlertDialog(
-            onDismissRequest = { showEnableCloudDialog = false },
-            title = { Text("Turn on optional Gemini cloud AI?") },
-            text = {
-                Text(
-                    "PixelPulse still prefers on-device AI and never sends data automatically. You will review and approve each request before anything leaves your phone."
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    showEnableCloudDialog = false
-                    onToggleCloudAi(true)
-                }) {
-                    Text("Turn on")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEnableCloudDialog = false }) {
-                    Text("Keep off")
-                }
-            }
-        )
     }
 }
 

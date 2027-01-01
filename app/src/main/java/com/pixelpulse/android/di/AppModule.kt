@@ -12,9 +12,14 @@ import com.pixelpulse.android.intelligence.GeminiCloudProvider
 import com.pixelpulse.android.intelligence.IntelligenceRouter
 import com.pixelpulse.android.intelligence.LocalIntelligenceProvider
 import com.pixelpulse.android.intelligence.MlKitGeminiNanoProvider
+import com.pixelpulse.android.intelligence.MlKitGeminiNanoSummarizer
+import com.pixelpulse.android.intelligence.OnDeviceSummarizationEngine
 import com.pixelpulse.android.intelligence.OptionalGeminiCloudProvider
 import com.pixelpulse.android.island.AppearancePreferencesStore
 import com.pixelpulse.android.island.DataStoreAppearancePreferencesStore
+import com.pixelpulse.android.island.DataStoreNotificationPreferencesStore
+import com.pixelpulse.android.island.NotificationIntelligenceRepository
+import com.pixelpulse.android.island.NotificationPreferencesStore
 import com.pixelpulse.android.island.OverlayController
 import dagger.Module
 import dagger.Provides
@@ -42,8 +47,15 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideLocalIntelligenceProvider(): LocalIntelligenceProvider =
-        MlKitGeminiNanoProvider()
+    fun provideOnDeviceSummarizationEngine(
+        @ApplicationContext context: Context
+    ): OnDeviceSummarizationEngine = MlKitGeminiNanoSummarizer(context)
+
+    @Provides
+    @Singleton
+    fun provideLocalIntelligenceProvider(
+        summarizationEngine: OnDeviceSummarizationEngine
+    ): LocalIntelligenceProvider = MlKitGeminiNanoProvider(summarizationEngine)
 
     @Provides
     @Singleton
@@ -84,4 +96,24 @@ object AppModule {
     fun provideAppearancePreferencesStore(
         @ApplicationContext context: Context
     ): AppearancePreferencesStore = DataStoreAppearancePreferencesStore(context)
+
+    @Provides
+    @Singleton
+    fun provideNotificationPreferencesStore(
+        @ApplicationContext context: Context
+    ): NotificationPreferencesStore = DataStoreNotificationPreferencesStore(context)
+
+    @Provides
+    @Singleton
+    fun provideNotificationIntelligenceRepository(
+        @ApplicationContext context: Context,
+        eventRouter: EventRouter,
+        summarizationEngine: OnDeviceSummarizationEngine,
+        preferencesStore: NotificationPreferencesStore
+    ): NotificationIntelligenceRepository = NotificationIntelligenceRepository(
+        context = context,
+        eventRouter = eventRouter,
+        summarizationEngine = summarizationEngine,
+        preferencesStore = preferencesStore
+    )
 }

@@ -213,6 +213,17 @@ class MainActivity : ComponentActivity() {
                             FeaturesScreen(
                                 state = state,
                                 onToggleFeature = viewModel::toggleFeatureFlag,
+                                onToggleNotificationIntelligence = viewModel::setNotificationIntelligenceEnabled,
+                                onToggleSummaries = { enabled ->
+                                    viewModel.updateNotificationPreferences { it.copy(summarizationEnabled = enabled) }
+                                },
+                                onToggleHideSilent = { hide ->
+                                    viewModel.updateNotificationPreferences { it.copy(hideSilentNotifications = hide) }
+                                },
+                                onTogglePackageExclusion = viewModel::togglePackageExclusion,
+                                onOpenOriginalNotification = viewModel::openOriginalNotification,
+                                onDismissNotificationGroup = viewModel::dismissNotificationGroup,
+                                onOpenNotificationAccess = viewModel::openNotificationAccessSettings,
                                 onOpenIslandPreset = { preset ->
                                     selectedIslandPreset = preset
                                     navController.navigate(PulseTab.ISLAND.route) { launchSingleTop = true }
@@ -269,6 +280,8 @@ class MainActivity : ComponentActivity() {
                                 onToggleOverlayMaster = { enabled ->
                                     viewModel.setOverlayMasterSwitch(enabled)
                                 },
+                                onOpenNotificationAccess = viewModel::openNotificationAccessSettings,
+                                onToggleNotificationIntelligence = viewModel::setNotificationIntelligenceEnabled,
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -280,7 +293,8 @@ class MainActivity : ComponentActivity() {
                         composable(PulseRoutes.AI_PREFERENCES) {
                             AiPreferencesScreen(
                                 state = state,
-                                onToggleCloudAi = viewModel::setCloudAiEnabled,
+                                onCheckLocalAi = viewModel::checkLocalAiAvailability,
+                                onDownloadNanoModel = viewModel::downloadNanoModel,
                                 onToggleLocalAiFlag = { enabled ->
                                     viewModel.toggleFeatureFlag(
                                         com.pixelpulse.android.core.registry.FeatureId.INTELLIGENCE,

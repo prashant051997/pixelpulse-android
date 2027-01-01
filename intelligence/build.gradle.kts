@@ -34,9 +34,9 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
 
-    // Official ML Kit GenAI Prompt API (uses Android AICore for Gemini Nano).
-    // Note: Runtime availability is always probed safely; Pixel 10 support is never assumed.
-    implementation(libs.mlkit.genai.prompt)
+    // Official ML Kit GenAI Summarization API (uses Android AICore for Gemini Nano).
+    // Runtime availability is always checked dynamically; no Prompt API dependency is pulled.
+    implementation(libs.mlkit.genai.summarization)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

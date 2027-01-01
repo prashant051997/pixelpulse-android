@@ -85,8 +85,8 @@ object FeatureRegistry {
         ),
         FeatureDescriptor(
             id = FeatureId.INTELLIGENCE,
-            title = "Intelligence Router",
-            description = "Local-first AI via ML Kit GenAI / Gemini Nano runtime checks with optional Gemini cloud (off by default).",
+            title = "Gemini Nano Summarization",
+            description = "On-device ML Kit GenAI Summarization API (AICore) with runtime checks, zero API key, and no cloud fallback.",
             gradleModule = ":intelligence",
             status = FeatureStatus.ACTIVE,
             milestone = FeatureMilestone.PHASE_1,
@@ -107,7 +107,7 @@ object FeatureRegistry {
         FeatureDescriptor(
             id = FeatureId.SETTINGS,
             title = "Privacy & Settings",
-            description = "Overlay kill switch, local-first AI controls, Keystore API key storage, and feature flags.",
+            description = "Overlay kill switch, on-device AI controls, notification privacy exclusions, and appearance settings.",
             gradleModule = ":settings",
             status = FeatureStatus.ACTIVE,
             milestone = FeatureMilestone.PHASE_1,
@@ -127,7 +127,7 @@ object FeatureRegistry {
         FeatureDescriptor(
             id = FeatureId.CHARGING,
             title = "Charging Monitor",
-            description = "Simulated in Phase 1 Test Lab. Live public battery broadcast listener deferred.",
+            description = "Simulated in Test Lab. Live public battery broadcast listener deferred.",
             gradleModule = null,
             status = FeatureStatus.SIMULATED,
             milestone = FeatureMilestone.PHASE_2,
@@ -136,14 +136,14 @@ object FeatureRegistry {
         ),
         FeatureDescriptor(
             id = FeatureId.NOTIFICATIONS,
-            title = "Notifications",
-            description = "Simulated in Phase 1 Test Lab. NotificationListenerService deferred with strict consent filtering.",
-            gradleModule = null,
-            status = FeatureStatus.SIMULATED,
+            title = "Notification Intelligence",
+            description = "Optional NotificationListenerService with conversation grouping, per-app exclusions, silent filtering, and on-device Nano summaries.",
+            gradleModule = ":island",
+            status = FeatureStatus.ACTIVE,
             milestone = FeatureMilestone.PHASE_2,
             defaultEnabled = false,
             userToggleable = true,
-            requiresPermissionNote = "Will require explicit Notification Access and never uploads notification content silently.",
+            requiresPermissionNote = "Requires explicit Notification Access. Never uploads or logs notification text.",
             privacySensitive = true
         ),
         FeatureDescriptor(

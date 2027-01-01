@@ -38,6 +38,7 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":intelligence"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.kotlinx.coroutines.core)

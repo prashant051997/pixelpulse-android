@@ -193,24 +193,28 @@ fun HomeScreen(
                     CapabilityRow(
                         icon = Icons.Rounded.Layers,
                         accent = MaterialTheme.colorScheme.primary,
-                        title = "Floating activities",
-                        subtitle = "Preview music, timers, charging, and alerts",
+                        title = "Floating island",
+                        subtitle = if (state.hasNotificationAccess && state.notificationPreferences.enabled) {
+                            "Compact icon alerts ready"
+                        } else {
+                            "Preview music, timers, charging, and alerts"
+                        },
                         onClick = onOpenIsland
                     )
                     RowDivider()
                     CapabilityRow(
                         icon = Icons.Rounded.AutoAwesome,
                         accent = semantic.info,
-                        title = "Helpful suggestions",
-                        subtitle = "Smart actions that always wait for your tap",
+                        title = "On-device summaries",
+                        subtitle = "Gemini Nano • ${state.nanoCapability.state.label}",
                         onClick = onOpenFeatures
                     )
                     RowDivider()
                     CapabilityRow(
                         icon = Icons.Rounded.Lock,
                         accent = semantic.positive,
-                        title = "Private by default",
-                        subtitle = "Runs on your phone with cloud AI turned off",
+                        title = "Private by design",
+                        subtitle = "No API key, no login, stays on your Pixel",
                         onClick = onOpenFeatures
                     )
                 }

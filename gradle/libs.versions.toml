@@ -19,8 +19,8 @@ composeBom = "2025.12.00"
 # Coroutines
 coroutines = "1.10.2"
 
-# On-device AI (official ML Kit GenAI Prompt API via AICore)
-mlkitGenaiPrompt = "1.0.0"
+# On-device AI (official ML Kit GenAI Summarization API via AICore / Gemini Nano)
+mlkitGenaiSummarization = "1.0.0-beta1"
 
 # Testing
 junit = "4.13.2"
@@ -56,7 +56,7 @@ kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-cor
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
 
-mlkit-genai-prompt = { group = "com.google.mlkit", name = "genai-prompt", version.ref = "mlkitGenaiPrompt" }
+mlkit-genai-summarization = { group = "com.google.mlkit", name = "genai-summarization", version.ref = "mlkitGenaiSummarization" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-test-core-ktx = { group = "androidx.test", name = "core-ktx", version.ref = "androidxTestCore" }

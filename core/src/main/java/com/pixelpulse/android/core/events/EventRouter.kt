@@ -49,9 +49,16 @@ sealed interface PulseEvent {
         val previewRedacted: Boolean = true,
         override val timestampMillis: Long,
         override val priority: EventPriority = EventPriority.HIGH,
-        override val source: PulseEventSource = PulseEventSource.SIMULATED_TEST_LAB
+        override val source: PulseEventSource = PulseEventSource.SIMULATED_TEST_LAB,
+        val packageName: String? = null,
+        val conversationKey: String? = null,
+        val messageCount: Int = 1,
+        val isAiSummary: Boolean = false,
+        val summaryStatusNote: String? = null,
+        val importanceHint: String? = null,
+        val hasOriginalAction: Boolean = false
     ) : PulseEvent {
-        override val slotKey: String = "notification:$appName"
+        override val slotKey: String = "notification:${conversationKey ?: appName}"
         override val containsSensitiveUserText: Boolean = true
     }
 

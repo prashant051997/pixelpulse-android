@@ -3,6 +3,8 @@ package com.pixelpulse.android.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,24 +15,31 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Construction
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,22 +48,38 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pixelpulse.android.PixelPulseUiState
+import com.pixelpulse.android.core.notifications.NotificationConversationGroup
 import com.pixelpulse.android.core.registry.FeatureId
 import com.pixelpulse.android.core.theme.PixelPulseThemeDefaults
 
 /**
- * Pixel-native Features screen grouped into Daily experience, Smart features, and Mini tools.
- * Shows only genuinely implemented capabilities as interactive controls.
+ * Pixel-native Features screen grouped into Notification intelligence, Daily experience,
+ * Smart features, and Mini tools. Shows only genuinely implemented capabilities as interactive.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FeaturesScreen(
     state: PixelPulseUiState,
     onToggleFeature: (FeatureId, Boolean) -> Unit,
+    onToggleNotificationIntelligence: (Boolean) -> Unit,
+    onToggleSummaries: (Boolean) -> Unit,
+    onToggleHideSilent: (Boolean) -> Unit,
+    onTogglePackageExclusion: (String, Boolean) -> Unit,
+    onOpenOriginalNotification: (String) -> Unit,
+    onDismissNotificationGroup: (String) -> Unit,
+    onOpenNotificationAccess: () -> Unit,
     onOpenIslandPreset: (IslandPreviewPreset) -> Unit,
     onOpenAiPreferences: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val semantic = PixelPulseThemeDefaults.semanticColors
+    val notifGranted = state.hasNotificationAccess
+    val notifPrefs = state.notificationPreferences
+    val notifEnabled = notifGranted && notifPrefs.enabled
+    val knownPackages = (state.notificationGroups.map { it.packageName } + notifPrefs.excludedPackages)
+        .distinct()
+        .sorted()
+    val appNamesByPackage = state.notificationGroups.associate { it.packageName to it.appName }
 
     LazyColumn(
         modifier = modifier
@@ -72,11 +97,143 @@ fun FeaturesScreen(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Simple controls for what PixelPulse shows and suggests.",
+                text = "Simple controls for what PixelPulse shows and summarizes on your phone.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
+        }
+
+        item {
+            SectionLabel("Notification intelligence")
+            Spacer(modifier = Modifier.height(8.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow
+            ) {
+                Column {
+                    FeatureToggleRow(
+                        icon = Icons.Rounded.Notifications,
+                        accent = if (notifEnabled) semantic.positive else MaterialTheme.colorScheme.primary,
+                        title = "Smart notifications",
+                        subtitle = when {
+                            notifEnabled -> "Active on this device • Original notifications stay intact"
+                            notifGranted -> "Off • Turn on to group and summarize alerts locally"
+                            else -> "Needs notification access before turning on"
+                        },
+                        checked = notifEnabled,
+                        onCheckedChange = onToggleNotificationIntelligence
+                    )
+                    if (!notifGranted) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 54.dp, end = 16.dp, bottom = 14.dp)
+                        ) {
+                            Button(onClick = onOpenNotificationAccess) {
+                                Text("Allow notification access")
+                            }
+                        }
+                    } else {
+                        RowDivider()
+                        FeatureToggleRow(
+                            icon = Icons.Rounded.AutoAwesome,
+                            accent = MaterialTheme.colorScheme.primary,
+                            title = "On-device summaries",
+                            subtitle = "Gemini Nano • ${state.nanoCapability.state.label}",
+                            checked = notifPrefs.summarizationEnabled,
+                            onCheckedChange = onToggleSummaries
+                        )
+                        RowDivider()
+                        FeatureToggleRow(
+                            icon = Icons.Rounded.NotificationsOff,
+                            accent = MaterialTheme.colorScheme.onSurfaceVariant,
+                            title = "Hide silent notifications",
+                            subtitle = "Skip low-priority background alerts from the island",
+                            checked = notifPrefs.hideSilentNotifications,
+                            onCheckedChange = onToggleHideSilent
+                        )
+                    }
+                }
+            }
+        }
+
+        if (knownPackages.isNotEmpty()) {
+            item {
+                Column(modifier = Modifier.padding(horizontal = 4.dp)) {
+                    Text(
+                        text = "Excluded apps",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Tap an app to keep its notifications out of PixelPulse summaries.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        knownPackages.forEach { pkg ->
+                            val excluded = pkg in notifPrefs.excludedPackages
+                            val label = appNamesByPackage[pkg] ?: pkg.substringAfterLast('.')
+                            FilterChip(
+                                selected = excluded,
+                                onClick = { onTogglePackageExclusion(pkg, !excluded) },
+                                label = { Text(if (excluded) "$label (hidden)" else label) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (notifEnabled) {
+            item {
+                SectionLabel("Recent conversations")
+            }
+            if (state.notificationGroups.isEmpty()) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "No summarized conversations yet",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Incoming messages from apps you haven't excluded will appear here. Original Android notifications are never removed.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(
+                    items = state.notificationGroups,
+                    key = { it.conversationKey }
+                ) { group ->
+                    NotificationGroupSummaryCard(
+                        group = group,
+                        onOpenOriginal = { onOpenOriginalNotification(group.conversationKey) },
+                        onDismiss = { onDismissNotificationGroup(group.conversationKey) }
+                    )
+                }
+            }
         }
 
         item {
@@ -91,8 +248,8 @@ fun FeaturesScreen(
                     FeatureActionRow(
                         icon = Icons.Rounded.Notifications,
                         accent = MaterialTheme.colorScheme.primary,
-                        title = "Notifications",
-                        subtitle = "Interactive preview ready • Live alerts coming later",
+                        title = "Notification preview",
+                        subtitle = "See how the compact camera icon and summary expand",
                         onClick = { onOpenIslandPreset(IslandPreviewPreset.NOTIFICATION) }
                     )
                     RowDivider()
@@ -139,6 +296,14 @@ fun FeaturesScreen(
                 color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column {
+                    FeatureActionRow(
+                        icon = Icons.Rounded.Memory,
+                        accent = semantic.positive,
+                        title = "On-device Gemini Nano",
+                        subtitle = "${state.nanoCapability.state.label} • No API key or login required",
+                        onClick = onOpenAiPreferences
+                    )
+                    RowDivider()
                     FeatureToggleRow(
                         icon = Icons.Rounded.Lightbulb,
                         accent = semantic.warning,
@@ -146,27 +311,6 @@ fun FeaturesScreen(
                         subtitle = "Helpful ideas that always wait for your approval",
                         checked = state.featureFlags[FeatureId.AUTOMATION] ?: true,
                         onCheckedChange = { onToggleFeature(FeatureId.AUTOMATION, it) }
-                    )
-                    RowDivider()
-                    FeatureToggleRow(
-                        icon = Icons.Rounded.Memory,
-                        accent = semantic.positive,
-                        title = "Local AI",
-                        subtitle = "Private processing on your phone when supported",
-                        checked = state.featureFlags[FeatureId.INTELLIGENCE] ?: true,
-                        onCheckedChange = { onToggleFeature(FeatureId.INTELLIGENCE, it) }
-                    )
-                    RowDivider()
-                    FeatureActionRow(
-                        icon = if (state.cloudConsentState.cloudAiEnabled) Icons.Rounded.CloudQueue else Icons.Rounded.CloudOff,
-                        accent = if (state.cloudConsentState.cloudAiEnabled) semantic.warning else MaterialTheme.colorScheme.onSurfaceVariant,
-                        title = "Optional Gemini AI",
-                        subtitle = if (state.cloudConsentState.cloudAiEnabled) {
-                            "Enabled • Always asks before sending"
-                        } else {
-                            "Off by default • Manage in AI preferences"
-                        },
-                        onClick = onOpenAiPreferences
                     )
                     RowDivider()
                     FeatureActionRow(
@@ -218,6 +362,154 @@ fun FeaturesScreen(
         }
 
         item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun NotificationGroupSummaryCard(
+    group: NotificationConversationGroup,
+    onOpenOriginal: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val semantic = PixelPulseThemeDefaults.semanticColors
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = group.title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${group.appName} • ${group.messageCount} message${if (group.messageCount == 1) "" else "s"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (group.importance.isPotentiallyImportant) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = semantic.warning.copy(alpha = 0.14f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PriorityHigh,
+                                contentDescription = "Time-sensitive hint",
+                                tint = semantic.warning,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Time-sensitive",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = semantic.warning
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (group.isSummaryAiGenerated && !group.aiSummary.isNullOrBlank()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (group.summaryTruncated) {
+                                    "AI summary • On-device (recent messages)"
+                                } else {
+                                    "AI summary • On-device"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Text(
+                            text = group.aiSummary.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = group.summaryStatusNote
+                        ?: if (group.hasRedactedContent) {
+                            "Hidden on lock screen for privacy."
+                        } else {
+                            "Original notification kept intact. No AI summary generated."
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (group.importance.isPotentiallyImportant && !group.importance.reason.isNullOrBlank()) {
+                Text(
+                    text = group.importance.reason.orEmpty(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Dismiss")
+                }
+                if (group.hasOriginalAction) {
+                    OutlinedButton(
+                        onClick = onOpenOriginal,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Open")
+                    }
+                }
+            }
+        }
     }
 }
 

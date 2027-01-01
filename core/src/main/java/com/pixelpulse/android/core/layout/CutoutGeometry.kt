@@ -456,7 +456,8 @@ object CutoutAwareLayoutStrategy {
         activeWidthDp: Float = 248f,
         extraTopSpacingDp: Float = 0f,
         idleMarginDp: Float = DEFAULT_IDLE_MARGIN_DP,
-        expandedHeightDp: Float = EXPANDED_DEFAULT_HEIGHT_DP
+        expandedHeightDp: Float = EXPANDED_DEFAULT_HEIGHT_DP,
+        compactNotificationIconOnly: Boolean = false
     ): OverlayPlacement {
         val safeDensity = snapshot.density.coerceAtLeast(1f)
         val extraOffsetPx = (extraTopSpacingDp.coerceIn(0f, 32f) * safeDensity).roundToInt()
@@ -496,18 +497,34 @@ object CutoutAwareLayoutStrategy {
             }
 
             OverlayIslandMode.ACTIVE -> {
-                val targetWidthPx = (activeWidthDp * safeDensity).roundToInt()
-                overlayWidthPx = targetWidthPx.coerceIn(
-                    ringDiameterPx,
-                    minOf(maxHorizontalAllowed, (MAX_WIDTH_DP * safeDensity).roundToInt())
-                )
-                overlayHeightPx = max(ringDiameterPx, (ACTIVE_MIN_HEIGHT_DP * safeDensity).roundToInt())
-                val clampedMinX = safeMinX.coerceAtMost(max(0, snapshot.screenWidthPx - overlayWidthPx))
-                val clampedMaxX = max(clampedMinX, snapshot.screenWidthPx - horizontalMarginPx - overlayWidthPx)
-                xPx = (anchorCenterX - overlayWidthPx / 2).coerceIn(clampedMinX, clampedMaxX)
-                yPx = (anchorCenterY - ringDiameterPx / 2 + extraOffsetPx)
-                    .coerceIn(0, max(0, snapshot.screenHeightPx - overlayHeightPx))
-                cornerRadiusPx = overlayHeightPx / 2f
+                if (compactNotificationIconOnly) {
+                    // Compact notification pill: camera space + ONE small app icon, zero text.
+                    val iconSlotPx = (24f * safeDensity).roundToInt()
+                    val padPx = (10f * safeDensity).roundToInt()
+                    overlayWidthPx = (ringDiameterPx + iconSlotPx + padPx)
+                        .coerceIn(ringDiameterPx, maxHorizontalAllowed)
+                    overlayHeightPx = ringDiameterPx
+                    val clampedMinX = safeMinX.coerceAtMost(max(0, snapshot.screenWidthPx - overlayWidthPx))
+                    val clampedMaxX = max(clampedMinX, snapshot.screenWidthPx - horizontalMarginPx - overlayWidthPx)
+                    // Keep camera inside the left side of the pill while icon sits neatly beside it.
+                    xPx = (anchorCenterX - ringDiameterPx / 2).coerceIn(clampedMinX, clampedMaxX)
+                    yPx = (anchorCenterY - ringDiameterPx / 2 + extraOffsetPx)
+                        .coerceIn(0, max(0, snapshot.screenHeightPx - overlayHeightPx))
+                    cornerRadiusPx = overlayHeightPx / 2f
+                } else {
+                    val targetWidthPx = (activeWidthDp * safeDensity).roundToInt()
+                    overlayWidthPx = targetWidthPx.coerceIn(
+                        ringDiameterPx,
+                        minOf(maxHorizontalAllowed, (MAX_WIDTH_DP * safeDensity).roundToInt())
+                    )
+                    overlayHeightPx = max(ringDiameterPx, (ACTIVE_MIN_HEIGHT_DP * safeDensity).roundToInt())
+                    val clampedMinX = safeMinX.coerceAtMost(max(0, snapshot.screenWidthPx - overlayWidthPx))
+                    val clampedMaxX = max(clampedMinX, snapshot.screenWidthPx - horizontalMarginPx - overlayWidthPx)
+                    xPx = (anchorCenterX - overlayWidthPx / 2).coerceIn(clampedMinX, clampedMaxX)
+                    yPx = (anchorCenterY - ringDiameterPx / 2 + extraOffsetPx)
+                        .coerceIn(0, max(0, snapshot.screenHeightPx - overlayHeightPx))
+                    cornerRadiusPx = overlayHeightPx / 2f
+                }
             }
 
             OverlayIslandMode.EXPANDED -> {

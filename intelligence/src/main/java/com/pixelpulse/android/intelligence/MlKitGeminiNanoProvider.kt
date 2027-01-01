@@ -1,131 +1,83 @@
 package com.pixelpulse.android.intelligence
 
-import com.google.mlkit.genai.common.FeatureStatus
-import com.google.mlkit.genai.prompt.Generation
-import com.google.mlkit.genai.prompt.GenerativeModel
-import com.pixelpulse.android.core.logging.PrivacyLogger
-import kotlinx.coroutines.CancellationException
-
 /**
- * On-device provider backed by the official ML Kit GenAI Prompt API (AICore / Gemini Nano).
+ * Adapter exposing [OnDeviceSummarizationEngine] through the existing [LocalIntelligenceProvider]
+ * contract so `IntelligenceRouter` stays decoupled from ML Kit beta classes and extensible
+ * for future task-specific or Prompt API providers.
  *
- * Runtime availability is NEVER assumed based on device model (including Pixel 10).
- * Feature status, AICore installation, model download state, and API errors are all
- * checked dynamically at runtime.
- *
- * Note: ML Kit GenAI API Additional Terms of Service apply to using `com.google.mlkit:genai-prompt`.
+ * Uses NO Prompt API dependency, NO API key, and NO cloud fallback.
  */
-class MlKitGeminiNanoProvider : LocalIntelligenceProvider {
-    override val providerName: String = "ML Kit GenAI (Gemini Nano)"
+class MlKitGeminiNanoProvider(
+    private val summarizationEngine: OnDeviceSummarizationEngine
+) : LocalIntelligenceProvider {
 
-    @Volatile
-    private var client: GenerativeModel? = null
-
-    private fun getOrCreateClient(): GenerativeModel? {
-        client?.let { return it }
-        return try {
-            Generation.getClient().also { client = it }
-        } catch (t: Throwable) {
-            PrivacyLogger.w(TAG, "Unable to initialize ML Kit GenAI client: ${t.javaClass.simpleName}")
-            null
-        }
-    }
+    override val providerName: String = "ML Kit GenAI Summarization (Gemini Nano)"
 
     override suspend fun checkAvailability(): LocalAvailabilityStatus {
-        val model = getOrCreateClient() ?: return LocalAvailabilityStatus(
-            state = LocalModelState.UNAVAILABLE,
-            detail = "ML Kit GenAI client could not initialize on this device or build environment."
-        )
-
-        return try {
-            when (model.checkStatus()) {
-                FeatureStatus.AVAILABLE -> LocalAvailabilityStatus(
-                    state = LocalModelState.AVAILABLE,
-                    detail = "AICore reports Gemini Nano Prompt API is ready on-device."
-                )
-
-                FeatureStatus.DOWNLOADABLE -> LocalAvailabilityStatus(
-                    state = LocalModelState.DOWNLOADABLE,
-                    detail = "Device supports Gemini Nano, but model assets are not downloaded yet."
-                )
-
-                FeatureStatus.DOWNLOADING -> LocalAvailabilityStatus(
-                    state = LocalModelState.DOWNLOADING,
-                    detail = "Android AICore is currently downloading Gemini Nano model assets."
-                )
-
-                FeatureStatus.UNAVAILABLE -> LocalAvailabilityStatus(
-                    state = LocalModelState.UNAVAILABLE,
-                    detail = "AICore reports Prompt API is unavailable on this device/runtime."
-                )
-
-                else -> LocalAvailabilityStatus(
-                    state = LocalModelState.UNAVAILABLE,
-                    detail = "AICore returned an unrecognized feature status."
-                )
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            PrivacyLogger.w(TAG, "ML Kit checkStatus failed: ${t.javaClass.simpleName}")
-            LocalAvailabilityStatus(
-                state = LocalModelState.CHECK_FAILED,
-                detail = "Runtime check failed (${t.javaClass.simpleName}). Device may lack AICore support."
-            )
+        val status = summarizationEngine.checkAvailability()
+        val mapped = when (status.state) {
+            NanoCapabilityState.READY, NanoCapabilityState.PROCESSING -> LocalModelState.AVAILABLE
+            NanoCapabilityState.DOWNLOAD_REQUIRED -> LocalModelState.DOWNLOADABLE
+            NanoCapabilityState.DOWNLOADING -> LocalModelState.DOWNLOADING
+            NanoCapabilityState.UNSUPPORTED -> LocalModelState.UNAVAILABLE
+            NanoCapabilityState.TEMPORARILY_UNAVAILABLE -> LocalModelState.CHECK_FAILED
+            NanoCapabilityState.CHECKING -> LocalModelState.NOT_CHECKED
         }
+        return LocalAvailabilityStatus(
+            state = mapped,
+            detail = status.detail,
+            apiName = status.apiName,
+            checkedAtMillis = status.checkedAtMillis
+        )
     }
 
     override suspend fun generate(request: IntelligenceRequest): IntelligenceResult {
-        val status = checkAvailability()
-        if (status.state != LocalModelState.AVAILABLE) {
-            return IntelligenceResult.LocalUnavailable(
-                status = status,
-                message = "On-device Gemini Nano is not available (${status.state.displayName})."
+        val summaryResult = summarizationEngine.summarize(
+            NotificationSummaryRequest(
+                conversationKey = request.requestId,
+                appName = "PixelPulse",
+                turns = listOf(ConversationTurn(sender = "Message", message = request.prompt)),
+                maxBullets = 1
             )
-        }
-
-        val model = getOrCreateClient() ?: return IntelligenceResult.LocalUnavailable(
-            status = status,
-            message = "On-device model client is unavailable."
         )
+        return when (summaryResult) {
+            is NotificationSummaryResult.Success -> IntelligenceResult.Success(
+                text = summaryResult.summaryText,
+                providerLabel = summaryResult.providerLabel,
+                processedOnDevice = true
+            )
 
-        return try {
-            val response = model.generateContent(request.prompt)
-            val text = response.candidates.firstOrNull()?.text.orEmpty()
-            if (text.isBlank()) {
-                IntelligenceResult.Error(
-                    providerLabel = providerName,
-                    message = "On-device model returned an empty response."
-                )
-            } else {
-                IntelligenceResult.Success(
-                    text = text,
-                    providerLabel = providerName,
-                    processedOnDevice = true
+            is NotificationSummaryResult.EmptyInput -> IntelligenceResult.Error(
+                providerLabel = providerName,
+                message = "No text provided to summarize."
+            )
+
+            is NotificationSummaryResult.UnsupportedLanguage -> IntelligenceResult.Error(
+                providerLabel = providerName,
+                message = "Language '${summaryResult.languageTag}' isn't supported yet for on-device summarization."
+            )
+
+            is NotificationSummaryResult.InputTooLong -> IntelligenceResult.Error(
+                providerLabel = providerName,
+                message = "Input exceeds the on-device summarization limit."
+            )
+
+            is NotificationSummaryResult.Unavailable -> {
+                val mapped = checkAvailability()
+                IntelligenceResult.LocalUnavailable(
+                    status = mapped,
+                    message = summaryResult.reason
                 )
             }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            PrivacyLogger.e(TAG, "On-device generation failed: ${t.javaClass.simpleName}")
-            IntelligenceResult.Error(
+
+            is NotificationSummaryResult.Error -> IntelligenceResult.Error(
                 providerLabel = providerName,
-                message = "On-device inference failed (${t.javaClass.simpleName}). No cloud fallback was used."
+                message = summaryResult.reason
             )
         }
     }
 
     override fun close() {
-        try {
-            client?.close()
-        } catch (t: Throwable) {
-            PrivacyLogger.w(TAG, "Error closing ML Kit GenAI client: ${t.javaClass.simpleName}")
-        } finally {
-            client = null
-        }
-    }
-
-    private companion object {
-        const val TAG = "MlKitGeminiNano"
+        summarizationEngine.close()
     }
 }

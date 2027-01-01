@@ -15,6 +15,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.graphics.toColorInt
@@ -91,6 +92,7 @@ class OverlayController(
     // Declare all mutable backing fields BEFORE _state because initialState() runs immediately
     // and invokes buildDiagnosticsSnapshot(), which reads currentAppearance.
     private var overlayView: LinearLayout? = null
+    private var appIconView: ImageView? = null
     private var titleView: TextView? = null
     private var subtitleView: TextView? = null
     private var lastEvent: PulseEvent? = null
@@ -314,7 +316,8 @@ class OverlayController(
         mode = mode,
         activeWidthDp = currentAppearance.islandSize.widthDp,
         extraTopSpacingDp = currentAppearance.extraTopSpacingDp,
-        idleMarginDp = currentAppearance.idleMarginDp
+        idleMarginDp = currentAppearance.idleMarginDp,
+        compactNotificationIconOnly = mode == OverlayIslandMode.ACTIVE && lastEvent is PulseEvent.Notification
     )
 
     private fun attachOrUpdateOverlay(event: PulseEvent?, isExpanded: Boolean) {
@@ -573,6 +576,15 @@ class OverlayController(
             contentDescription = "PixelPulse floating island"
         }
 
+        val appIcon = ImageView(context).apply {
+            val iconPx = (18f * density).toInt()
+            layoutParams = LinearLayout.LayoutParams(iconPx, iconPx).apply {
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            }
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            visibility = View.GONE
+        }
+
         val title = TextView(context).apply {
             setTextColor("#FFE8EEF5".toColorInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
@@ -584,10 +596,11 @@ class OverlayController(
         val subtitle = TextView(context).apply {
             setTextColor("#FF8AB4F8".toColorInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            maxLines = 1
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
 
+        container.addView(appIcon)
         container.addView(title)
         container.addView(subtitle)
 
@@ -642,6 +655,7 @@ class OverlayController(
             gestureDetector.onTouchEvent(event)
         }
 
+        appIconView = appIcon
         titleView = title
         subtitleView = subtitle
         return container
@@ -684,7 +698,10 @@ class OverlayController(
 
         if (mode == OverlayIslandMode.IDLE) {
             // Strictly circular AMOLED-black cutout ring — no text, no elongated oval.
+            view.orientation = LinearLayout.VERTICAL
+            view.gravity = Gravity.CENTER
             view.setPadding(0, 0, 0, 0)
+            appIconView?.visibility = View.GONE
             titleView?.visibility = View.GONE
             subtitleView?.visibility = View.GONE
             view.background = GradientDrawable().apply {
@@ -692,15 +709,56 @@ class OverlayController(
                 setColor("#FF000000".toColorInt())
                 setStroke((1.2f * density).toInt().coerceAtLeast(1), strokeHex.toColorInt())
             }
+        } else if (mode == OverlayIslandMode.ACTIVE && event is PulseEvent.Notification) {
+            // Compact notification state: ONE small originating app icon beside the camera, zero text.
+            view.orientation = LinearLayout.HORIZONTAL
+            view.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            val padEnd = (8f * density).toInt()
+            view.setPadding(0, 0, padEnd, 0)
+            titleView?.visibility = View.GONE
+            subtitleView?.visibility = View.GONE
+            appIconView?.apply {
+                visibility = View.VISIBLE
+                contentDescription = "Notification from ${event.appName}"
+                val drawable = event.packageName?.let { pkg ->
+                    runCatching { context.packageManager.getApplicationIcon(pkg) }.getOrNull()
+                }
+                if (drawable != null) {
+                    setImageDrawable(drawable)
+                } else {
+                    setImageResource(android.R.drawable.ic_popup_reminder)
+                }
+            }
+            view.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = placement.cornerRadiusPx
+                setColor(bgHex.toColorInt())
+                setStroke((1f * density).toInt().coerceAtLeast(1), strokeHex.toColorInt())
+            }
         } else {
+            view.orientation = LinearLayout.VERTICAL
+            view.gravity = Gravity.CENTER
             val padH = (currentAppearance.islandSize.horizontalPaddingDp * density).toInt()
             val padV = (8f * density).toInt()
             view.setPadding(padH, padV, padH, padV)
+            appIconView?.visibility = View.GONE
             titleView?.visibility = View.VISIBLE
             subtitleView?.visibility = if (mode == OverlayIslandMode.EXPANDED) View.VISIBLE else View.GONE
-            titleView?.text = event?.title.orEmpty()
+            titleView?.text = when (event) {
+                is PulseEvent.Notification -> if (event.isAiSummary) {
+                    "${event.appName} • AI summary"
+                } else {
+                    event.title
+                }
+                null -> ""
+                else -> event.title
+            }
             subtitleView?.text = when (event) {
-                is PulseEvent.Notification -> if (event.previewRedacted) "${event.appName} • Hidden" else event.subtitle
+                is PulseEvent.Notification -> when {
+                    event.previewRedacted -> "${event.appName} • Hidden for privacy"
+                    event.isAiSummary -> "${event.subtitle} (on-device)"
+                    else -> event.subtitle
+                }
                 null -> ""
                 else -> event.subtitle
             }
@@ -724,6 +782,7 @@ class OverlayController(
             PrivacyLogger.w(TAG, "Error removing overlay view: ${t.javaClass.simpleName}")
         } finally {
             overlayView = null
+            appIconView = null
             titleView = null
             subtitleView = null
         }

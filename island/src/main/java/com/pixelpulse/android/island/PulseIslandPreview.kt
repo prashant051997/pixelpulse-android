@@ -244,14 +244,52 @@ private fun CompactIslandPill(
         return
     }
 
+    // Compact notification state: ONE small originating app icon beside the camera — no wide text banner.
+    if (event is PulseEvent.Notification) {
+        Surface(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .clickable(onClick = onClick),
+            shape = RoundedCornerShape(999.dp),
+            color = surfaceColor
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF0A0D12))
+                )
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Notifications,
+                        contentDescription = "Notification from ${event.appName}",
+                        tint = accent,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            }
+        }
+        return
+    }
+
     Surface(
         modifier = Modifier
             .widthIn(max = appearance.islandSize.widthDp.dp)
             .clip(RoundedCornerShape(999.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(999.dp),
-        color = surfaceColor,
-        border = BorderStroke(1.dp, borderColor)
+        color = surfaceColor
     ) {
         Row(
             modifier = Modifier.padding(
@@ -301,7 +339,7 @@ private fun CompactIslandPill(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(PixelPulseColors.SurfaceContainerHighest)
+                        .background(Color.White.copy(alpha = 0.12f))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(
@@ -404,7 +442,7 @@ private fun ExpandedIslandSurface(
                             .height(6.dp)
                             .clip(RoundedCornerShape(999.dp)),
                         color = accent,
-                        trackColor = PixelPulseColors.SurfaceContainerHighest
+                        trackColor = Color.White.copy(alpha = 0.14f)
                     )
                 }
 
@@ -428,7 +466,7 @@ private fun ExpandedIslandSurface(
                                 .height(5.dp)
                                 .clip(RoundedCornerShape(999.dp)),
                             color = accent,
-                            trackColor = PixelPulseColors.SurfaceContainerHighest
+                            trackColor = Color.White.copy(alpha = 0.14f)
                         )
                     }
                 }
@@ -445,16 +483,21 @@ private fun ExpandedIslandSurface(
                             .height(6.dp)
                             .clip(RoundedCornerShape(999.dp)),
                         color = accent,
-                        trackColor = PixelPulseColors.SurfaceContainerHighest
+                        trackColor = Color.White.copy(alpha = 0.14f)
                     )
                 }
 
                 is PulseEvent.Notification -> {
                     Spacer(modifier = Modifier.height(8.dp))
+                    val caption = when {
+                        event.previewRedacted -> "Message text stays private on your phone."
+                        event.isAiSummary -> "AI summary • On-device (${event.messageCount} messages)"
+                        else -> event.summaryStatusNote ?: "${event.appName} • ${event.messageCount} message${if (event.messageCount == 1) "" else "s"}"
+                    }
                     Text(
-                        text = "Message text stays private unless you choose to reveal it.",
+                        text = caption,
                         style = MaterialTheme.typography.labelSmall,
-                        color = PixelPulseColors.PulseMint
+                        color = if (event.isAiSummary) PixelPulseColors.PulseCyan else PixelPulseColors.PulseMint
                     )
                 }
 

@@ -16,11 +16,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -36,7 +38,7 @@ import com.pixelpulse.android.core.theme.PixelPulseThemeDefaults
 import com.pixelpulse.android.island.OverlayActivationState
 
 /**
- * Clean, accurate permission screen following Pixel Material 3 guidelines.
+ * Clean, truthful permission screen following Pixel Material 3 guidelines.
  * Switches NEVER display ON when the underlying Android permission is denied.
  */
 @Composable
@@ -44,6 +46,8 @@ fun PermissionsScreen(
     state: PixelPulseUiState,
     onOpenOverlayPermission: () -> Unit,
     onToggleOverlayMaster: (Boolean) -> Unit,
+    onOpenNotificationAccess: () -> Unit,
+    onToggleNotificationIntelligence: (Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -54,6 +58,19 @@ fun PermissionsScreen(
         OverlayActivationState.NEEDS_PERMISSION -> semantic.warning
         OverlayActivationState.DISABLED -> MaterialTheme.colorScheme.onSurfaceVariant
         OverlayActivationState.NOT_SUPPORTED -> semantic.critical
+    }
+
+    val notifGranted = state.hasNotificationAccess
+    val notifEnabled = notifGranted && state.notificationPreferences.enabled
+    val notifStatusLabel = when {
+        notifEnabled -> "Enabled"
+        notifGranted -> "Disabled"
+        else -> "Needs permission"
+    }
+    val notifStatusColor = when {
+        notifEnabled -> semantic.positive
+        notifGranted -> MaterialTheme.colorScheme.onSurfaceVariant
+        else -> semantic.warning
     }
 
     LazyColumn(
@@ -127,13 +144,39 @@ fun PermissionsScreen(
 
         item {
             PermissionRowCard(
-                icon = Icons.Rounded.NotificationsOff,
-                iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                icon = if (notifEnabled) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
+                iconTint = if (notifEnabled) semantic.positive else MaterialTheme.colorScheme.onSurfaceVariant,
                 title = "Notification access",
-                statusLabel = "Not requested",
-                statusColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                explanation = "Needed only in a future update to show live alerts on the island. Your messages stay private on your phone."
-            )
+                statusLabel = notifStatusLabel,
+                statusColor = notifStatusColor,
+                explanation = "Optional. Reads notifications on-device to group conversations and generate Gemini Nano summaries without replacing original alerts."
+            ) {
+                Spacer(modifier = Modifier.height(12.dp))
+                if (!notifGranted) {
+                    OutlinedButton(
+                        onClick = onOpenNotificationAccess,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Text("Allow notification access")
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (notifEnabled) "Summaries active" else "Summaries paused",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Switch(
+                            checked = notifEnabled,
+                            onCheckedChange = onToggleNotificationIntelligence
+                        )
+                    }
+                }
+            }
         }
 
         item {
