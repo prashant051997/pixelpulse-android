@@ -161,4 +161,26 @@ class EventRouterTest {
         assertTrue(placement.xOffsetPx > 0)
         assertTrue(placement.yOffsetPx > 80)
     }
+
+    @Test
+    fun cutoutAwarePlacementClampsExtraTopSpacingSafely() {
+        val snapshot = DisplayGeometrySnapshot(
+            screenWidthPx = 1080,
+            screenHeightPx = 2424,
+            statusBarHeightPx = 120,
+            density = 2.0f,
+            cutoutRects = listOf(CutoutRect(leftPx = 490, topPx = 0, rightPx = 590, bottomPx = 140)),
+            isLandscape = false
+        )
+
+        val base = CutoutAwareLayoutStrategy.computePlacement(snapshot, extraTopSpacingDp = 0f)
+        val negative = CutoutAwareLayoutStrategy.computePlacement(snapshot, extraTopSpacingDp = -50f)
+        val max = CutoutAwareLayoutStrategy.computePlacement(snapshot, extraTopSpacingDp = 32f)
+        val overflow = CutoutAwareLayoutStrategy.computePlacement(snapshot, extraTopSpacingDp = 200f)
+
+        assertEquals(base.yOffsetPx, negative.yOffsetPx)
+        assertTrue(negative.yOffsetPx > 140)
+        assertEquals(base.yOffsetPx + 64, max.yOffsetPx)
+        assertEquals(max.yOffsetPx, overflow.yOffsetPx)
+    }
 }

@@ -13,6 +13,8 @@ import com.pixelpulse.android.intelligence.IntelligenceRouter
 import com.pixelpulse.android.intelligence.LocalIntelligenceProvider
 import com.pixelpulse.android.intelligence.MlKitGeminiNanoProvider
 import com.pixelpulse.android.intelligence.OptionalGeminiCloudProvider
+import com.pixelpulse.android.island.AppearancePreferencesStore
+import com.pixelpulse.android.island.DataStoreAppearancePreferencesStore
 import com.pixelpulse.android.island.OverlayController
 import dagger.Module
 import dagger.Provides
@@ -76,4 +78,10 @@ object AppModule {
     fun provideOverlayController(
         @ApplicationContext context: Context
     ): OverlayController = OverlayController(context)
+
+    @Provides
+    @Singleton
+    fun provideAppearancePreferencesStore(
+        @ApplicationContext context: Context
+    ): AppearancePreferencesStore = DataStoreAppearancePreferencesStore(context)
 }

@@ -53,10 +53,12 @@ object CutoutAwareLayoutStrategy {
 
     fun computePlacement(
         snapshot: DisplayGeometrySnapshot,
-        desiredWidthDp: Float = 240f
+        desiredWidthDp: Float = 240f,
+        extraTopSpacingDp: Float = 0f
     ): OverlayPlacement {
         val safeDensity = snapshot.density.coerceAtLeast(1f)
-        val clearancePx = (EXTRA_CLEARANCE_DP * safeDensity).roundToInt()
+        val clampedExtraDp = extraTopSpacingDp.coerceIn(0f, 32f)
+        val clearancePx = ((EXTRA_CLEARANCE_DP + clampedExtraDp) * safeDensity).roundToInt()
         val horizontalMarginPx = (HORIZONTAL_MARGIN_DP * safeDensity).roundToInt()
 
         val topCutoutBottom = snapshot.cutoutRects
@@ -96,7 +98,7 @@ object CutoutAwareLayoutStrategy {
             } else {
                 append("status bar (${snapshot.statusBarHeightPx}px)")
             }
-            append(" + ${EXTRA_CLEARANCE_DP.toInt()}dp clearance")
+            append(" + ${(EXTRA_CLEARANCE_DP + clampedExtraDp).toInt()}dp clearance")
         }
 
         return OverlayPlacement(

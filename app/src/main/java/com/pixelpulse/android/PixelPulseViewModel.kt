@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pixelpulse.android.automation.AutomationEngine
 import com.pixelpulse.android.automation.AutomationState
+import com.pixelpulse.android.core.appearance.AppearancePreferences
 import com.pixelpulse.android.core.events.EventRouter
 import com.pixelpulse.android.core.events.IslandRoutingState
 import com.pixelpulse.android.core.events.PulseEvent
@@ -25,6 +26,7 @@ import com.pixelpulse.android.intelligence.IntelligenceRouter
 import com.pixelpulse.android.intelligence.LocalAvailabilityStatus
 import com.pixelpulse.android.intelligence.LocalIntelligenceProvider
 import com.pixelpulse.android.intelligence.LocalModelState
+import com.pixelpulse.android.island.AppearancePreferencesStore
 import com.pixelpulse.android.island.DisplayGeometryReader
 import com.pixelpulse.android.island.OverlayController
 import com.pixelpulse.android.island.OverlayPermissionHelper
@@ -43,10 +45,11 @@ data class PixelPulseUiState(
     val routingState: IslandRoutingState = IslandRoutingState(),
     val automationState: AutomationState = AutomationState(),
     val overlayState: OverlayRuntimeState = OverlayRuntimeState(),
+    val appearance: AppearancePreferences = AppearancePreferences(),
     val geometryPlacement: OverlayPlacement? = null,
     val localAiStatus: LocalAvailabilityStatus = LocalAvailabilityStatus(
         state = LocalModelState.NOT_CHECKED,
-        detail = "Tap check to inspect AICore / Gemini Nano availability at runtime."
+        detail = "Not checked yet."
     ),
     val cloudConsentState: CloudConsentState = CloudConsentState(),
     val hasStoredApiKey: Boolean = false,
@@ -65,7 +68,8 @@ class PixelPulseViewModel @Inject constructor(
     private val apiKeyStore: ApiKeyStore,
     private val consentManager: CloudConsentManager,
     private val intelligenceRouter: IntelligenceRouter,
-    private val overlayController: OverlayController
+    private val overlayController: OverlayController,
+    private val appearanceStore: AppearancePreferencesStore
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -83,6 +87,13 @@ class PixelPulseViewModel @Inject constructor(
     }
 
     private fun observeStreams() {
+        viewModelScope.launch {
+            appearanceStore.preferences.collect { prefs ->
+                _uiState.update { it.copy(appearance = prefs) }
+                overlayController.applyAppearance(prefs)
+                refreshGeometry()
+            }
+        }
         viewModelScope.launch {
             eventRouter.state.collect { routing ->
                 _uiState.update { it.copy(routingState = routing) }
@@ -123,8 +134,26 @@ class PixelPulseViewModel @Inject constructor(
 
     private fun refreshGeometry() {
         val snapshot = DisplayGeometryReader.read(context)
-        val placement = CutoutAwareLayoutStrategy.computePlacement(snapshot)
+        val appearance = _uiState.value.appearance
+        val placement = CutoutAwareLayoutStrategy.computePlacement(
+            snapshot = snapshot,
+            desiredWidthDp = appearance.islandSize.widthDp,
+            extraTopSpacingDp = appearance.extraTopSpacingDp
+        )
         _uiState.update { it.copy(geometryPlacement = placement) }
+    }
+
+    fun updateAppearance(transform: (AppearancePreferences) -> AppearancePreferences) {
+        viewModelScope.launch {
+            appearanceStore.update(transform)
+        }
+    }
+
+    fun resetAppearance() {
+        viewModelScope.launch {
+            appearanceStore.update { AppearancePreferences() }
+            showBanner("Appearance reset to default.")
+        }
     }
 
     fun toggleIslandExpanded() {
@@ -137,18 +166,14 @@ class PixelPulseViewModel @Inject constructor(
 
     fun clearAllEvents() {
         eventRouter.clearAll()
-        showBanner("Cleared all simulated Island events.")
+        showBanner("Cleared simulated events.")
     }
 
     fun simulateCharging(batteryPercent: Int, isFastCharging: Boolean) {
         val event = PulseEvent.Charging(
             id = "chg-${UUID.randomUUID().toString().take(6)}",
-            title = if (isFastCharging) "Fast Charging" else "Charging",
-            subtitle = if (isFastCharging) {
-                "Simulated USB-C PD • $batteryPercent%"
-            } else {
-                "Simulated standard charge • $batteryPercent%"
-            },
+            title = if (isFastCharging) "Fast charging" else "Charging",
+            subtitle = "Simulated • $batteryPercent%",
             batteryPercent = batteryPercent,
             isFastCharging = isFastCharging,
             timestampMillis = System.currentTimeMillis()
@@ -159,9 +184,9 @@ class PixelPulseViewModel @Inject constructor(
     fun simulateNotification() {
         val event = PulseEvent.Notification(
             id = "ntf-${UUID.randomUUID().toString().take(6)}",
-            appName = "Messages (Simulated)",
-            title = "New Message",
-            subtitle = "Sender and text hidden by privacy policy",
+            appName = "Messages",
+            title = "New message",
+            subtitle = "Hidden for privacy",
             previewRedacted = true,
             timestampMillis = System.currentTimeMillis()
         )
@@ -172,8 +197,8 @@ class PixelPulseViewModel @Inject constructor(
         val event = PulseEvent.Media(
             id = "med-${UUID.randomUUID().toString().take(6)}",
             title = "Midnight Echoes",
-            subtitle = "Simulated media session",
-            artist = "PixelPulse Synth",
+            subtitle = "Simulated playback",
+            artist = "Glass Harbor",
             isPlaying = true,
             progressFraction = 0.42f,
             timestampMillis = System.currentTimeMillis()
@@ -184,8 +209,8 @@ class PixelPulseViewModel @Inject constructor(
     fun simulateTimer() {
         val event = PulseEvent.Timer(
             id = "tmr-${UUID.randomUUID().toString().take(6)}",
-            title = "Focus Timer",
-            subtitle = "Simulated countdown • 4:30 remaining",
+            title = "Focus timer",
+            subtitle = "Simulated • 4:30 remaining",
             remainingSeconds = 270,
             totalSeconds = 600,
             timestampMillis = System.currentTimeMillis()
@@ -196,7 +221,7 @@ class PixelPulseViewModel @Inject constructor(
     private fun dispatchSimulatedEvent(event: PulseEvent) {
         eventRouter.submit(event)
         automationEngine.evaluateEvent(event)
-        showBanner("Routed ${event.title} to Pulse Island preview.")
+        showBanner("Added ${event.title} preview.")
     }
 
     fun approveProposal(proposalId: String) {
@@ -207,22 +232,22 @@ class PixelPulseViewModel @Inject constructor(
                         val intent = Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         context.startActivity(intent)
-                        "Opened Android Battery Saver Settings via public API."
+                        "Opened Battery Saver settings."
                     }
 
                     "open_sound_settings" -> {
                         val intent = Intent(Settings.ACTION_SOUND_SETTINGS)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         context.startActivity(intent)
-                        "Opened Android Sound Settings via public API."
+                        "Opened Sound settings."
                     }
 
                     "dismiss_preview_locally", "open_alarm_settings" -> {
                         eventRouter.dismiss(proposal.triggerEventId)
-                        "Cleared local Island preview only."
+                        "Cleared local preview."
                     }
 
-                    else -> error("Action not registered for Phase 1 public API execution.")
+                    else -> error("Action not available.")
                 }
             }
         }?.let { record ->
@@ -232,19 +257,23 @@ class PixelPulseViewModel @Inject constructor(
 
     fun dismissProposal(proposalId: String) {
         automationEngine.dismissProposal(proposalId)
-        showBanner("Proposal dismissed without executing.")
+        showBanner("Suggestion dismissed.")
     }
 
-    fun setOverlayMasterSwitch(enabled: Boolean) {
-        overlayController.setMasterSwitchEnabled(enabled)
+    fun setOverlayMasterSwitch(enabled: Boolean): Boolean {
+        val applied = overlayController.setMasterSwitchEnabled(enabled)
         refreshGeometry()
+        if (enabled && !applied) {
+            showBanner("Allow display over other apps first.")
+        }
+        return applied
     }
 
     fun openOverlayPermissionSettings() {
         runCatching {
             context.startActivity(OverlayPermissionHelper.buildManageOverlayIntent(context))
         }.onFailure {
-            showBanner("Could not open system overlay permission screen on this device.")
+            showBanner("Couldn't open system settings on this device.")
         }
     }
 
@@ -266,9 +295,9 @@ class PixelPulseViewModel @Inject constructor(
         consentManager.setCloudEnabled(enabled)
         showBanner(
             if (enabled) {
-                "Cloud AI enabled explicitly. Per-operation consent preview is still enforced."
+                "Optional cloud AI is on. You'll still approve each request."
             } else {
-                "Cloud AI disabled. Local processing only."
+                "Cloud AI is off. Everything stays on your phone."
             }
         )
     }
@@ -278,9 +307,9 @@ class PixelPulseViewModel @Inject constructor(
             runCatching {
                 apiKeyStore.saveKey(rawKey)
             }.onSuccess {
-                showBanner("API key encrypted and saved in Android Keystore.")
+                showBanner("API key saved securely.")
             }.onFailure {
-                showBanner("Failed to store API key securely.")
+                showBanner("Couldn't save API key.")
             }
         }
     }
@@ -288,7 +317,7 @@ class PixelPulseViewModel @Inject constructor(
     fun clearApiKey() {
         viewModelScope.launch {
             apiKeyStore.clearKey()
-            showBanner("Removed stored API key from Android Keystore.")
+            showBanner("API key removed.")
         }
     }
 
@@ -307,11 +336,7 @@ class PixelPulseViewModel @Inject constructor(
     ) {
         when (val decision = consentManager.approvePreview(preview, sensitiveDataConfirmed)) {
             is ConsentDecisionResult.Approved -> {
-                // Phase 1 demo intentionally stops after demonstrating single-use consent gating
-                // rather than sending synthetic test text over the internet.
-                showBanner(
-                    "Consent ticket issued (single-use, SHA-256 bound). Demo did not transmit any network data."
-                )
+                showBanner("Approved for preview only. Nothing was sent over the network.")
             }
 
             is ConsentDecisionResult.Rejected -> {
@@ -322,13 +347,13 @@ class PixelPulseViewModel @Inject constructor(
 
     fun denyPendingCloudPreview(preview: CloudPayloadPreview) {
         consentManager.denyPreview(preview)
-        showBanner("Denied cloud upload. Nothing left your device.")
+        showBanner("Kept on your phone. Nothing was uploaded.")
     }
 
     fun toggleFeatureFlag(id: FeatureId, enabled: Boolean) {
         val updated = featureFlagRepository.setEnabled(id, enabled)
         if (!updated) {
-            showBanner("This core module cannot be disabled.")
+            showBanner("This core feature stays on.")
         }
     }
 

@@ -1,10 +1,13 @@
 package com.pixelpulse.android.core.theme
 
+import android.os.Build
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -35,6 +38,7 @@ object PixelPulseColors {
     val OnAmoled = Color(0xFFE8EEF5)
     val OnAmoledMuted = Color(0xFF9AA7B8)
     val Hairline = Color(0xFF263142)
+    val OutlineDivider = Color(0xFF1A222E)
 }
 
 private val PixelPulseDarkColorScheme = darkColorScheme(
@@ -119,10 +123,26 @@ private val PixelPulseTypography = Typography(
 
 @Composable
 fun PixelPulseTheme(
+    dynamicColors: Boolean = false,
     content: @Composable () -> Unit
 ) {
+    val context = LocalContext.current
+    val colorScheme = if (dynamicColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        dynamicDarkColorScheme(context).copy(
+            background = PixelPulseColors.AmoledBlack,
+            surface = PixelPulseColors.AmoledBlack,
+            surfaceContainerLowest = PixelPulseColors.SurfaceContainerLowest,
+            surfaceContainerLow = PixelPulseColors.SurfaceContainerLow,
+            surfaceContainer = PixelPulseColors.SurfaceContainer,
+            surfaceContainerHigh = PixelPulseColors.SurfaceContainerHigh,
+            surfaceContainerHighest = PixelPulseColors.SurfaceContainerHighest
+        )
+    } else {
+        PixelPulseDarkColorScheme
+    }
+
     MaterialTheme(
-        colorScheme = PixelPulseDarkColorScheme,
+        colorScheme = colorScheme,
         typography = PixelPulseTypography,
         content = content
     )

@@ -2,10 +2,19 @@ package com.pixelpulse.android.island
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -20,38 +29,44 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pixelpulse.android.core.appearance.AppearancePreferences
+import com.pixelpulse.android.core.appearance.IslandAnimationStyle
+import com.pixelpulse.android.core.appearance.IslandSurfaceStyle
 import com.pixelpulse.android.core.events.PulseEvent
 import com.pixelpulse.android.core.theme.PixelPulseColors
 
 /**
- * Interactive compact and expanded Pulse Island preview.
- * Positioned below a simulated camera cutout bar to demonstrate cutout-safe spacing.
+ * Interactive floating island preview with realistic animations, appearance customization,
+ * and optional subtle haptics. Clearly reflects a simulated phone header.
  */
 @Composable
 fun PulseIslandPreviewCard(
@@ -60,8 +75,24 @@ fun PulseIslandPreviewCard(
     isExpanded: Boolean,
     onToggleExpanded: () -> Unit,
     onDismissEvent: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    appearance: AppearancePreferences = AppearancePreferences(),
+    showSimulatedBadge: Boolean = true,
+    helperText: String? = null
 ) {
+    val haptic = LocalHapticFeedback.current
+    val extraSpacing by animateDpAsState(
+        targetValue = (10f + appearance.extraTopSpacingDp * 0.6f).dp,
+        animationSpec = islandSizeSpring(appearance.animationStyle),
+        label = "TopSpacing"
+    )
+
+    val triggerHaptic = {
+        if (appearance.hapticsEnabled) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
@@ -71,10 +102,10 @@ fun PulseIslandPreviewCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Simulated top cutout / status safe zone indicator.
+            // Subtle Pixel status bar mockup
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -82,74 +113,100 @@ fun PulseIslandPreviewCard(
             ) {
                 Text(
                     text = "9:41",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                     color = PixelPulseColors.OnAmoledMuted
                 )
                 Box(
                     modifier = Modifier
-                        .size(16.dp)
+                        .size(14.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF0A0D12))
+                        .background(PixelPulseColors.AmoledBlack)
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(PixelPulseColors.PulseMint)
-                    )
-                    Text(
-                        text = "Cutout safe",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = PixelPulseColors.OnAmoledMuted
-                    )
+                if (showSimulatedBadge) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = PixelPulseColors.SurfaceContainerHigh
+                    ) {
+                        Text(
+                            text = "Preview",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PixelPulseColors.OnAmoledMuted,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(36.dp))
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(extraSpacing))
 
             AnimatedContent(
-                targetState = isExpanded,
+                targetState = Pair(isExpanded, activeEvent?.id),
                 transitionSpec = {
-                    (fadeIn() togetherWith fadeOut()) using SizeTransform(clip = false) { _, _ ->
-                        spring(
-                            dampingRatio = Spring.DampingRatioLowBouncy,
-                            stiffness = Spring.StiffnessMediumLow
-                        )
+                    when (appearance.animationStyle) {
+                        IslandAnimationStyle.MINIMAL -> {
+                            fadeIn(tween(90)) togetherWith fadeOut(tween(90))
+                        }
+                        IslandAnimationStyle.SNAPPY -> {
+                            (fadeIn(tween(150)) + scaleIn(initialScale = 0.94f, animationSpec = tween(150))) togetherWith
+                                (fadeOut(tween(110)) + scaleOut(targetScale = 0.96f, animationSpec = tween(110))) using
+                                SizeTransform(clip = false) { _, _ ->
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                }
+                        }
+                        IslandAnimationStyle.GENTLE -> {
+                            (fadeIn(tween(220)) + scaleIn(initialScale = 0.92f, animationSpec = tween(220))) togetherWith
+                                (fadeOut(tween(160)) + scaleOut(targetScale = 0.96f, animationSpec = tween(160))) using
+                                SizeTransform(clip = false) { _, _ ->
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                }
+                        }
                     }
                 },
-                label = "IslandExpandTransition"
-            ) { expanded ->
+                label = "IslandActivityTransition"
+            ) { (expanded, _) ->
                 if (!expanded) {
                     CompactIslandPill(
                         event = activeEvent,
                         queuedCount = queuedCount,
-                        onClick = onToggleExpanded
+                        appearance = appearance,
+                        onClick = {
+                            triggerHaptic()
+                            onToggleExpanded()
+                        }
                     )
                 } else {
                     ExpandedIslandSurface(
                         event = activeEvent,
                         queuedCount = queuedCount,
-                        onCollapse = onToggleExpanded,
-                        onDismissEvent = onDismissEvent
+                        appearance = appearance,
+                        onCollapse = {
+                            triggerHaptic()
+                            onToggleExpanded()
+                        },
+                        onDismissEvent = { id ->
+                            triggerHaptic()
+                            onDismissEvent(id)
+                        }
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Text(
-                text = if (isExpanded) {
-                    "Expanded preview • Tap header to collapse"
-                } else {
-                    "Compact preview • Anchored below status indicators (tap to expand)"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = PixelPulseColors.OnAmoledMuted
-            )
+            if (helperText != null) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = helperText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PixelPulseColors.OnAmoledMuted
+                )
+            }
         }
     }
 }
@@ -158,51 +215,71 @@ fun PulseIslandPreviewCard(
 private fun CompactIslandPill(
     event: PulseEvent?,
     queuedCount: Int,
+    appearance: AppearancePreferences,
     onClick: () -> Unit
 ) {
     val accent = eventAccentColor(event)
+    val (surfaceColor, borderColor) = pillColors(appearance.surfaceStyle, accent)
+
     Surface(
         modifier = Modifier
+            .widthIn(min = (appearance.islandSize.widthDp * 0.72f).dp, max = appearance.islandSize.widthDp.dp)
             .clip(RoundedCornerShape(999.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(999.dp),
-        color = PixelPulseColors.AmoledBlack,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f))
+        color = surfaceColor,
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.padding(
+                horizontal = appearance.islandSize.horizontalPaddingDp.dp,
+                vertical = appearance.islandSize.verticalPaddingDp.dp
+            ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = eventIcon(event),
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(14.dp)
+            when (event) {
+                is PulseEvent.Media -> AnimatedEqualizerBars(color = accent, isPlaying = event.isPlaying)
+                null -> Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
                 )
+                else -> Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = eventIcon(event),
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
+
             Text(
-                text = event?.title ?: "PixelPulse Idle",
+                text = event?.title ?: "PixelPulse",
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = PixelPulseColors.OnAmoled,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
             )
+
             val trailing = compactTrailingBadge(event)
             if (trailing != null) {
                 Text(
                     text = trailing,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                     color = accent
                 )
             }
+
             if (queuedCount > 0) {
                 Box(
                     modifier = Modifier
@@ -225,15 +302,20 @@ private fun CompactIslandPill(
 private fun ExpandedIslandSurface(
     event: PulseEvent?,
     queuedCount: Int,
+    appearance: AppearancePreferences,
     onCollapse: () -> Unit,
     onDismissEvent: (String) -> Unit
 ) {
     val accent = eventAccentColor(event)
+    val (surfaceColor, borderColor) = pillColors(appearance.surfaceStyle, accent)
+
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onCollapse),
         shape = RoundedCornerShape(24.dp),
-        color = PixelPulseColors.AmoledBlack,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.6f))
+        color = surfaceColor,
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Column(
             modifier = Modifier
@@ -241,16 +323,14 @@ private fun ExpandedIslandSurface(
                 .padding(16.dp)
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onCollapse),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
-                        .background(accent.copy(alpha = 0.18f)),
+                        .background(accent.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -263,7 +343,7 @@ private fun ExpandedIslandSurface(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = event?.title ?: "No Active Event",
+                        text = event?.title ?: "Nothing active right now",
                         style = MaterialTheme.typography.titleMedium,
                         color = PixelPulseColors.OnAmoled,
                         maxLines = 1,
@@ -272,11 +352,12 @@ private fun ExpandedIslandSurface(
                     Text(
                         text = when (event) {
                             is PulseEvent.Notification -> if (event.previewRedacted) {
-                                "${event.appName} • Content redacted for privacy"
+                                "${event.appName} • Hidden for privacy"
                             } else {
                                 event.subtitle
                             }
-                            null -> "Trigger a simulated event from Test Lab below"
+                            is PulseEvent.Media -> event.artist
+                            null -> "Tap a state below to preview how it looks."
                             else -> event.subtitle
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -289,7 +370,7 @@ private fun ExpandedIslandSurface(
                     IconButton(onClick = { onDismissEvent(event.id) }) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Dismiss event",
+                            contentDescription = "Dismiss preview",
                             tint = PixelPulseColors.OnAmoledMuted
                         )
                     }
@@ -312,21 +393,27 @@ private fun ExpandedIslandSurface(
 
                 is PulseEvent.Media -> {
                     Spacer(modifier = Modifier.height(12.dp))
-                    LinearProgressIndicator(
-                        progress = { event.progressFraction.coerceIn(0f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(999.dp)),
-                        color = accent,
-                        trackColor = PixelPulseColors.SurfaceContainerHighest
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "${event.artist} • ${if (event.isPlaying) "Playing (simulated)" else "Paused"}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = PixelPulseColors.OnAmoledMuted
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (event.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        LinearProgressIndicator(
+                            progress = { event.progressFraction.coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(999.dp)),
+                            color = accent,
+                            trackColor = PixelPulseColors.SurfaceContainerHighest
+                        )
+                    }
                 }
 
                 is PulseEvent.Timer -> {
@@ -346,45 +433,92 @@ private fun ExpandedIslandSurface(
                 }
 
                 is PulseEvent.Notification -> {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = null,
-                            tint = PixelPulseColors.PulseMint,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "Never uploaded to cloud without explicit per-operation consent",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = PixelPulseColors.PulseMint
-                        )
-                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Message text stays private unless you choose to reveal it.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PixelPulseColors.PulseMint
+                    )
                 }
 
                 null -> Unit
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            if (queuedCount > 0) {
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = if (queuedCount > 0) "$queuedCount queued in PulseQueue" else "Queue empty",
+                    text = "$queuedCount more waiting",
                     style = MaterialTheme.typography.labelSmall,
                     color = PixelPulseColors.OnAmoledMuted
                 )
-                TextButton(onClick = onCollapse) {
-                    Text(text = "Collapse")
-                }
             }
         }
     }
+}
+
+@Composable
+private fun AnimatedEqualizerBars(
+    color: Color,
+    isPlaying: Boolean
+) {
+    val transition = rememberInfiniteTransition(label = "EqBars")
+    val bar1 by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(420, easing = LinearEasing), RepeatMode.Reverse),
+        label = "Bar1"
+    )
+    val bar2 by transition.animateFloat(
+        initialValue = 0.9f,
+        targetValue = 0.3f,
+        animationSpec = infiniteRepeatable(tween(520, easing = LinearEasing), RepeatMode.Reverse),
+        label = "Bar2"
+    )
+    val bar3 by transition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(tween(380, easing = LinearEasing), RepeatMode.Reverse),
+        label = "Bar3"
+    )
+
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.height(14.dp)
+    ) {
+        val heights = if (isPlaying) listOf(bar1, bar2, bar3) else listOf(0.4f, 0.55f, 0.35f)
+        heights.forEach { fraction ->
+            Box(
+                modifier = Modifier
+                    .width(2.5.dp)
+                    .height((14f * fraction).dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(color)
+            )
+        }
+    }
+}
+
+private fun pillColors(surfaceStyle: IslandSurfaceStyle, accent: Color): Pair<Color, Color> =
+    when (surfaceStyle) {
+        IslandSurfaceStyle.PURE_BLACK -> PixelPulseColors.AmoledBlack to PixelPulseColors.Hairline
+        IslandSurfaceStyle.FROSTED_DARK -> PixelPulseColors.SurfaceContainerHigh to PixelPulseColors.Hairline
+        IslandSurfaceStyle.SUBTLE_BORDER -> PixelPulseColors.AmoledBlack to accent.copy(alpha = 0.65f)
+    }
+
+private fun islandSizeSpring(style: IslandAnimationStyle) = when (style) {
+    IslandAnimationStyle.GENTLE -> spring<androidx.compose.ui.unit.Dp>(
+        dampingRatio = Spring.DampingRatioLowBouncy,
+        stiffness = Spring.StiffnessMediumLow
+    )
+    IslandAnimationStyle.SNAPPY -> spring<androidx.compose.ui.unit.Dp>(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMedium
+    )
+    IslandAnimationStyle.MINIMAL -> spring<androidx.compose.ui.unit.Dp>(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessHigh
+    )
 }
 
 private fun eventIcon(event: PulseEvent?): ImageVector = when (event) {
@@ -392,15 +526,16 @@ private fun eventIcon(event: PulseEvent?): ImageVector = when (event) {
     is PulseEvent.Notification -> Icons.Rounded.Notifications
     is PulseEvent.Media -> Icons.Rounded.MusicNote
     is PulseEvent.Timer -> Icons.Rounded.Timer
-    null -> Icons.Rounded.Visibility
+    null -> Icons.Rounded.Notifications
 }
 
+@Composable
 private fun eventAccentColor(event: PulseEvent?): Color = when (event) {
     is PulseEvent.Charging -> PixelPulseColors.PulseMint
-    is PulseEvent.Notification -> PixelPulseColors.PixelBlue
+    is PulseEvent.Notification -> MaterialTheme.colorScheme.primary
     is PulseEvent.Media -> PixelPulseColors.PulseCyan
     is PulseEvent.Timer -> PixelPulseColors.PulseAmber
-    null -> PixelPulseColors.OnAmoledMuted
+    null -> MaterialTheme.colorScheme.primary
 }
 
 private fun compactTrailingBadge(event: PulseEvent?): String? = when (event) {
@@ -410,7 +545,7 @@ private fun compactTrailingBadge(event: PulseEvent?): String? = when (event) {
         val s = event.remainingSeconds % 60
         "%d:%02d".format(m, s)
     }
-    is PulseEvent.Media -> if (event.isPlaying) "LIVE" else "PAUSED"
-    is PulseEvent.Notification -> if (event.previewRedacted) "PRIVATE" else event.appName
+    is PulseEvent.Media -> null
+    is PulseEvent.Notification -> "New"
     null -> null
 }

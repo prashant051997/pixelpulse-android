@@ -50,7 +50,7 @@ jobs:
           "$SDKMANAGER" "platforms;android-${ANDROID_API_LEVEL}" "build-tools;${ANDROID_BUILD_TOOLS}"
 
       - name: Run unit tests
-        run: ./gradlew --no-daemon testDebugUnitTest
+        run: ./gradlew --no-daemon clean testDebugUnitTest
 
       - name: Run Android Lint
         run: ./gradlew --no-daemon lintDebug
