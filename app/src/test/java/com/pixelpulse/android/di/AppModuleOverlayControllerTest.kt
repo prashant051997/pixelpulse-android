@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config
  * created with an application context and initializes diagnostics with default appearance values.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], application = Application::class, qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], application = Application::class, qualifiers = "w412dp-h915dp-xxhdpi")
 class AppModuleOverlayControllerTest {
 
     @Test

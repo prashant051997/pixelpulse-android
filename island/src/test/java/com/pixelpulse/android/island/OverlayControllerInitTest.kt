@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
  * before `currentAppearance` was initialized.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
 class OverlayControllerInitTest {
 
     @Test
