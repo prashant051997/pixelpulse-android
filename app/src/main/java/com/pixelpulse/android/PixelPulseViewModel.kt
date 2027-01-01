@@ -97,7 +97,7 @@ class PixelPulseViewModel @Inject constructor(
         viewModelScope.launch {
             eventRouter.state.collect { routing ->
                 _uiState.update { it.copy(routingState = routing) }
-                overlayController.updateEvent(routing.activeEvent)
+                overlayController.updateEvent(routing.activeEvent, routing.isExpanded)
             }
         }
         viewModelScope.launch {
@@ -132,12 +132,43 @@ class PixelPulseViewModel @Inject constructor(
         refreshGeometry()
     }
 
+    fun refreshCameraDiagnostics() {
+        overlayController.refreshDiagnostics()
+        refreshGeometry()
+        showBanner("Camera alignment diagnostics refreshed.")
+    }
+
+    fun copyCameraDiagnostics(): String {
+        overlayController.refreshDiagnostics()
+        val report = overlayController.state.value.diagnostics?.formatPlainText()
+            ?: buildString {
+                val snapshot = DisplayGeometryReader.read(context)
+                appendLine("PixelPulse Camera Alignment Diagnostics")
+                appendLine("Screen: ${snapshot.screenWidthPx}x${snapshot.screenHeightPx} px")
+                appendLine("Cutout available: ${snapshot.displayCutoutAvailable}")
+            }
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val clip = android.content.ClipData.newPlainText("PixelPulse Camera Alignment Diagnostics", report)
+        clipboard.setPrimaryClip(clip)
+        showBanner("Camera alignment diagnostics copied to clipboard.")
+        return report
+    }
+
     private fun refreshGeometry() {
         val snapshot = DisplayGeometryReader.read(context)
         val appearance = _uiState.value.appearance
-        val placement = CutoutAwareLayoutStrategy.computePlacement(
+        val mode = when {
+            _uiState.value.routingState.activeEvent == null ->
+                com.pixelpulse.android.core.layout.OverlayIslandMode.IDLE
+            _uiState.value.routingState.isExpanded ->
+                com.pixelpulse.android.core.layout.OverlayIslandMode.EXPANDED
+            else ->
+                com.pixelpulse.android.core.layout.OverlayIslandMode.ACTIVE
+        }
+        val placement = CutoutAwareLayoutStrategy.computeCameraAnchoredPlacement(
             snapshot = snapshot,
-            desiredWidthDp = appearance.islandSize.widthDp,
+            mode = mode,
+            activeWidthDp = appearance.islandSize.widthDp,
             extraTopSpacingDp = appearance.extraTopSpacingDp
         )
         _uiState.update { it.copy(geometryPlacement = placement) }

@@ -183,4 +183,86 @@ class EventRouterTest {
         assertEquals(base.yOffsetPx + 64, max.yOffsetPx)
         assertEquals(max.yOffsetPx, overflow.yOffsetPx)
     }
+
+    @Test
+    fun idleCameraAnchoredPlacementCentersTightlyOnCutoutWithoutDoubleInset() {
+        val snapshot = DisplayGeometrySnapshot(
+            screenWidthPx = 1080,
+            screenHeightPx = 2424,
+            statusBarHeightPx = 132,
+            density = 3.0f,
+            cutoutRects = listOf(CutoutRect(leftPx = 500, topPx = 28, rightPx = 580, bottomPx = 108)),
+            isLandscape = false,
+            densityDpi = 480,
+            displayRotationDegrees = 0,
+            safeInsetTopPx = 108,
+            statusBarInsetTopPx = 132
+        )
+
+        val idle = CutoutAwareLayoutStrategy.computeCameraAnchoredPlacement(
+            snapshot = snapshot,
+            mode = com.pixelpulse.android.core.layout.OverlayIslandMode.IDLE
+        )
+
+        val camera = requireNotNull(idle.cameraRect)
+        // Camera is 80x80 at center (540, 68). Idle ring adds 6dp * 3.0 = 18px -> 98x98 centered at (540, 68).
+        assertEquals(98, idle.maxWidthPx)
+        assertEquals(98, idle.heightPx)
+        assertEquals(0, idle.appliedStatusBarInsetPx)
+        assertEquals(camera.centerXPx, idle.plannedCenterXPx)
+        assertEquals(camera.centerYPx, idle.plannedCenterYPx)
+        assertTrue(idle.isIdleMode)
+        assertEquals("TOP|START", idle.gravityLabel)
+    }
+
+    @Test
+    fun expandedCameraAnchoredPlacementPreservesHorizontalCameraAnchorAndFormatsDiagnostics() {
+        val snapshot = DisplayGeometrySnapshot(
+            screenWidthPx = 1080,
+            screenHeightPx = 2424,
+            statusBarHeightPx = 132,
+            density = 3.0f,
+            cutoutRects = listOf(CutoutRect(leftPx = 500, topPx = 28, rightPx = 580, bottomPx = 108)),
+            isLandscape = false,
+            densityDpi = 480,
+            displayRotationDegrees = 0,
+            safeInsetTopPx = 108,
+            statusBarInsetTopPx = 132
+        )
+
+        val expanded = CutoutAwareLayoutStrategy.computeCameraAnchoredPlacement(
+            snapshot = snapshot,
+            mode = com.pixelpulse.android.core.layout.OverlayIslandMode.EXPANDED
+        )
+        val camera = requireNotNull(expanded.cameraRect)
+
+        assertEquals(0, expanded.appliedStatusBarInsetPx)
+        assertEquals(camera.centerXPx, expanded.plannedCenterXPx)
+        assertFalse(expanded.isIdleMode)
+
+        val diag = com.pixelpulse.android.core.layout.CameraAlignmentDiagnostics(
+            geometry = snapshot,
+            cameraRect = camera,
+            islandMode = com.pixelpulse.android.core.layout.OverlayIslandMode.IDLE,
+            overlayAttached = true,
+            layoutParamsWidthPx = 98,
+            layoutParamsHeightPx = 98,
+            gravityLabel = "TOP|START",
+            layoutParamsX = 491,
+            layoutParamsY = 19,
+            appliedStatusBarInsetPx = 0,
+            cutoutLayoutModeLabel = "LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS",
+            fitInsetsTypesLabel = "0 (none)",
+            plannedCenterXPx = 540,
+            plannedCenterYPx = 68,
+            measuredRect = CutoutRect(491, 19, 589, 117)
+        )
+        val text = diag.formatPlainText()
+        assertTrue(text.contains("DISPLAY"))
+        assertTrue(text.contains("CUTOUT"))
+        assertTrue(text.contains("OVERLAY"))
+        assertTrue(text.contains("WindowMetrics bounds"))
+        assertTrue(text.contains("safeInsetTop: 108 px"))
+        assertTrue(text.contains("Delta (overlay centre - camera centre): (dx=0, dy=0) px"))
+    }
 }

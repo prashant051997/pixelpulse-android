@@ -497,9 +497,14 @@ fun DeveloperToolsScreen(
     onApproveProposal: (String) -> Unit,
     onDismissProposal: (String) -> Unit,
     onToggleFeatureFlag: (FeatureId, Boolean) -> Unit,
+    onCopyCameraDiagnostics: () -> Unit,
+    onRefreshCameraDiagnostics: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val diagnosticsText = state.overlayState.diagnostics?.formatPlainText()
+        ?: "Diagnostics unavailable — tap Refresh."
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -517,7 +522,7 @@ fun DeveloperToolsScreen(
             }
         }
 
-        // Diagnostics readout
+        // Camera alignment diagnostics card + copy button
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -525,13 +530,42 @@ fun DeveloperToolsScreen(
                 color = PixelPulseColors.SurfaceContainerLow,
                 border = BorderStroke(1.dp, PixelPulseColors.Hairline)
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Overlay & geometry diagnostics", style = MaterialTheme.typography.labelMedium, color = PixelPulseColors.PulseCyan)
-                    Text("WindowManager: ${state.overlayState.technicalStatus}", style = MaterialTheme.typography.bodySmall, color = PixelPulseColors.OnAmoledMuted)
-                    state.geometryPlacement?.let {
-                        Text("Cutout math: ${it.strategySummary} (x=${it.xOffsetPx}px, y=${it.yOffsetPx}px, w=${it.maxWidthPx}px)", style = MaterialTheme.typography.bodySmall, color = PixelPulseColors.OnAmoledMuted)
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Camera alignment diagnostics",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = PixelPulseColors.PulseCyan
+                        )
+                        TextButton(onClick = onRefreshCameraDiagnostics) {
+                            Text("Refresh")
+                        }
                     }
-                    Text("Queue: active=${state.routingState.activeEvent?.id ?: "none"}, queued=${state.routingState.queuedEvents.size}", style = MaterialTheme.typography.bodySmall, color = PixelPulseColors.OnAmoledMuted)
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = PixelPulseColors.AmoledBlack,
+                        border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+                    ) {
+                        Text(
+                            text = diagnosticsText,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                            ),
+                            color = PixelPulseColors.OnAmoled,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                    Button(
+                        onClick = onCopyCameraDiagnostics,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("COPY CAMERA ALIGNMENT DIAGNOSTICS")
+                    }
                 }
             }
         }

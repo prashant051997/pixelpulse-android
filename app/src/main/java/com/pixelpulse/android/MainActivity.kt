@@ -307,6 +307,8 @@ class MainActivity : ComponentActivity() {
                                 onApproveProposal = viewModel::approveProposal,
                                 onDismissProposal = viewModel::dismissProposal,
                                 onToggleFeatureFlag = viewModel::toggleFeatureFlag,
+                                onCopyCameraDiagnostics = { viewModel.copyCameraDiagnostics() },
+                                onRefreshCameraDiagnostics = viewModel::refreshCameraDiagnostics,
                                 onBack = { navController.popBackStack() }
                             )
                         }
