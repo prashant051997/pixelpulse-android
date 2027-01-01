@@ -1,7 +1,11 @@
 package com.pixelpulse.android.intelligence
 
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
 
 /**
  * Understandable user-facing runtime states for on-device Gemini Nano summarization.
@@ -171,4 +175,68 @@ interface OnDeviceSummarizationEngine {
     suspend fun downloadModel(): NanoCapabilityStatus
     suspend fun summarize(request: NotificationSummaryRequest): NotificationSummaryResult
     fun close() {}
+}
+
+/**
+ * Safe coordinator for repeated Gemini Nano availability checks across screens and lifecycle
+ * resumes:
+ * - Prevents concurrent duplicate checks via non-blocking [Mutex.tryLock].
+ * - Debounces automatic resume checks while ALWAYS honoring explicit `force = true` requests.
+ * - Always restores [isChecking] to `false` on success, failure, or cancellation.
+ * - Never triggers automatic model downloads or cloud fallback.
+ */
+class NanoAvailabilityCoordinator(
+    private val engine: OnDeviceSummarizationEngine,
+    private val debounceMillis: Long = DEFAULT_DEBOUNCE_MILLIS,
+    private val nowMillis: () -> Long = { System.currentTimeMillis() }
+) {
+    private val mutex = Mutex()
+    @Volatile
+    private var lastCompletedAtMillis: Long = 0L
+
+    private val _isChecking = MutableStateFlow(false)
+    val isChecking: StateFlow<Boolean> = _isChecking.asStateFlow()
+
+    private val _status = MutableStateFlow(engine.capability.value)
+    val status: StateFlow<NanoCapabilityStatus> = _status.asStateFlow()
+
+    suspend fun check(force: Boolean): NanoCapabilityStatus? {
+        if (!force && lastCompletedAtMillis > 0L) {
+            val elapsed = nowMillis() - lastCompletedAtMillis
+            if (elapsed in 0 until debounceMillis) {
+                return null
+            }
+        }
+        if (!mutex.tryLock()) return null
+
+        _isChecking.value = true
+        return try {
+            val fresh = engine.checkAvailability()
+            _status.value = fresh
+            lastCompletedAtMillis = nowMillis()
+            fresh
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            val failed = NanoCapabilityStatus(
+                state = NanoCapabilityState.TEMPORARILY_UNAVAILABLE,
+                detail = "Couldn't check on-device AI right now (${t.javaClass.simpleName}). Try again.",
+                checkedAtMillis = nowMillis()
+            )
+            _status.value = failed
+            lastCompletedAtMillis = 0L
+            failed
+        } finally {
+            _isChecking.value = false
+            mutex.unlock()
+        }
+    }
+
+    fun syncFromEngine(status: NanoCapabilityStatus) {
+        _status.value = status
+    }
+
+    companion object {
+        const val DEFAULT_DEBOUNCE_MILLIS = 10_000L
+    }
 }

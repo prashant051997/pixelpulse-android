@@ -14,6 +14,7 @@ import com.pixelpulse.android.core.events.PulseEvent
 import com.pixelpulse.android.core.layout.OverlayPlacement
 import com.pixelpulse.android.core.notifications.NotificationConversationGroup
 import com.pixelpulse.android.core.notifications.NotificationPrivacyPreferences
+import com.pixelpulse.android.core.notifications.OpenNotificationResult
 import com.pixelpulse.android.core.registry.FeatureFlagRepository
 import com.pixelpulse.android.core.registry.FeatureId
 import com.pixelpulse.android.intelligence.ApiKeyStore
@@ -27,6 +28,7 @@ import com.pixelpulse.android.intelligence.IntelligenceRouter
 import com.pixelpulse.android.intelligence.LocalAvailabilityStatus
 import com.pixelpulse.android.intelligence.LocalIntelligenceProvider
 import com.pixelpulse.android.intelligence.LocalModelState
+import com.pixelpulse.android.intelligence.NanoAvailabilityCoordinator
 import com.pixelpulse.android.intelligence.NanoCapabilityState
 import com.pixelpulse.android.intelligence.NanoCapabilityStatus
 import com.pixelpulse.android.intelligence.OnDeviceSummarizationEngine
@@ -79,7 +81,7 @@ class PixelPulseViewModel @Inject constructor(
     private val eventRouter: EventRouter,
     private val automationEngine: AutomationEngine,
     private val summarizationEngine: OnDeviceSummarizationEngine,
-    private val localIntelligenceProvider: LocalIntelligenceProvider,
+    @Suppress("unused") private val localIntelligenceProvider: LocalIntelligenceProvider,
     private val apiKeyStore: ApiKeyStore,
     private val consentManager: CloudConsentManager,
     private val intelligenceRouter: IntelligenceRouter,
@@ -88,12 +90,15 @@ class PixelPulseViewModel @Inject constructor(
     private val notificationRepository: NotificationIntelligenceRepository
 ) : ViewModel() {
 
+    private val availabilityCoordinator = NanoAvailabilityCoordinator(summarizationEngine)
+
     private val _uiState = MutableStateFlow(
         PixelPulseUiState(
             featureFlags = featureFlagRepository.flags.value,
             overlayState = overlayController.state.value,
             geometryPlacement = overlayController.state.value.lastPlacement,
             nanoCapability = summarizationEngine.capability.value,
+            localAiStatus = summarizationEngine.capability.value.toLocalAvailabilityStatus(),
             hasNotificationAccess = NotificationAccessHelper.isGranted(context),
             notificationPreferences = notificationRepository.preferences.value,
             notificationGroups = notificationRepository.groups.value,
@@ -109,7 +114,11 @@ class PixelPulseViewModel @Inject constructor(
             }
 
             override fun onDismissEvent(eventId: String) {
-                eventRouter.dismiss(eventId)
+                dismissEvent(eventId)
+            }
+
+            override fun onOpenNotification(conversationKey: String) {
+                openOriginalNotification(conversationKey)
             }
 
             override fun onOpenApp() {
@@ -123,7 +132,7 @@ class PixelPulseViewModel @Inject constructor(
         })
         observeStreams()
         // Non-blocking background availability probe — never delays startup.
-        checkLocalAiAvailability()
+        checkLocalAiAvailability(force = true)
     }
 
     private fun observeStreams() {
@@ -156,7 +165,18 @@ class PixelPulseViewModel @Inject constructor(
         }
         viewModelScope.launch {
             summarizationEngine.capability.collect { cap ->
-                _uiState.update { it.copy(nanoCapability = cap) }
+                availabilityCoordinator.syncFromEngine(cap)
+                _uiState.update {
+                    it.copy(
+                        nanoCapability = cap,
+                        localAiStatus = cap.toLocalAvailabilityStatus()
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            availabilityCoordinator.isChecking.collect { checking ->
+                _uiState.update { it.copy(isCheckingLocalAi = checking) }
             }
         }
         viewModelScope.launch {
@@ -189,6 +209,10 @@ class PixelPulseViewModel @Inject constructor(
     fun refreshOverlayPermissionAndGeometry() {
         overlayController.refreshPermission()
         refreshNotificationAccess()
+    }
+
+    fun refreshLocalAiIfStale() {
+        checkLocalAiAvailability(force = false)
     }
 
     fun refreshNotificationAccess() {
@@ -228,15 +252,30 @@ class PixelPulseViewModel @Inject constructor(
     }
 
     fun openOriginalNotification(conversationKey: String) {
-        val opened = notificationRepository.openOriginalNotification(conversationKey)
-        if (!opened) {
-            showBanner("Original notification is no longer available.")
+        when (val result = notificationRepository.openOriginalNotification(conversationKey)) {
+            OpenNotificationResult.Opened -> Unit
+            OpenNotificationResult.MissingIntent -> {
+                showBanner("Original notification link isn't available.")
+            }
+            OpenNotificationResult.CanceledIntent -> {
+                showBanner("Original notification expired or was canceled.")
+            }
+            is OpenNotificationResult.LaunchFailed -> {
+                showBanner("Couldn't open the originating app (${result.reason}).")
+            }
         }
     }
 
     fun dismissNotificationGroup(conversationKey: String) {
-        notificationRepository.dismissGroupLocally(conversationKey)
-        showBanner("Removed from PixelPulse. Original notification kept.")
+        val result = notificationRepository.dismissGroupLocally(conversationKey)
+        if (!result.removedLocally) return
+        showBanner(
+            if (result.cancelledInSystem) {
+                "Notification dismissed."
+            } else {
+                "Removed from PixelPulse."
+            }
+        )
     }
 
     fun requestSummaryForGroup(conversationKey: String) {
@@ -282,7 +321,22 @@ class PixelPulseViewModel @Inject constructor(
     }
 
     fun dismissEvent(eventId: String) {
-        eventRouter.dismiss(eventId)
+        val activeNotif = _uiState.value.routingState.activeEvent as? PulseEvent.Notification
+        val matchingKey = when {
+            activeNotif != null && activeNotif.id == eventId && activeNotif.conversationKey != null -> {
+                activeNotif.conversationKey
+            }
+            eventId.startsWith("ntf-") -> {
+                val candidate = eventId.removePrefix("ntf-")
+                candidate.takeIf { key -> _uiState.value.notificationGroups.any { it.conversationKey == key } }
+            }
+            else -> null
+        }
+        if (matchingKey != null) {
+            dismissNotificationGroup(matchingKey)
+        } else {
+            eventRouter.dismiss(eventId)
+        }
     }
 
     fun clearAllEvents() {
@@ -397,15 +451,13 @@ class PixelPulseViewModel @Inject constructor(
         }
     }
 
-    fun checkLocalAiAvailability() {
-        if (_uiState.value.isCheckingLocalAi) return
-        _uiState.update { it.copy(isCheckingLocalAi = true) }
+    fun checkLocalAiAvailability(force: Boolean = true) {
         viewModelScope.launch {
-            val status = intelligenceRouter.inspectLocalAvailability()
+            val fresh = availabilityCoordinator.check(force = force) ?: return@launch
             _uiState.update {
                 it.copy(
-                    localAiStatus = status,
-                    isCheckingLocalAi = false
+                    nanoCapability = fresh,
+                    localAiStatus = fresh.toLocalAvailabilityStatus()
                 )
             }
         }
@@ -413,7 +465,23 @@ class PixelPulseViewModel @Inject constructor(
 
     fun downloadNanoModel() {
         viewModelScope.launch {
-            val result = summarizationEngine.downloadModel()
+            val result = try {
+                summarizationEngine.downloadModel()
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                NanoCapabilityStatus(
+                    state = NanoCapabilityState.TEMPORARILY_UNAVAILABLE,
+                    detail = "Couldn't download on-device model right now (${t.javaClass.simpleName})."
+                )
+            }
+            availabilityCoordinator.syncFromEngine(result)
+            _uiState.update {
+                it.copy(
+                    nanoCapability = result,
+                    localAiStatus = result.toLocalAvailabilityStatus()
+                )
+            }
             showBanner(result.detail)
         }
     }
@@ -493,8 +561,26 @@ class PixelPulseViewModel @Inject constructor(
     }
 
     override fun onCleared() {
-        localIntelligenceProvider.close()
+        // Do NOT close the @Singleton summarizationEngine / localIntelligenceProvider here:
+        // it is shared with NotificationIntelligenceRepository and recreated ViewModels.
         overlayController.stopCleanly()
         super.onCleared()
     }
+}
+
+private fun NanoCapabilityStatus.toLocalAvailabilityStatus(): LocalAvailabilityStatus {
+    val mapped = when (state) {
+        NanoCapabilityState.READY, NanoCapabilityState.PROCESSING -> LocalModelState.AVAILABLE
+        NanoCapabilityState.DOWNLOAD_REQUIRED -> LocalModelState.DOWNLOADABLE
+        NanoCapabilityState.DOWNLOADING -> LocalModelState.DOWNLOADING
+        NanoCapabilityState.UNSUPPORTED -> LocalModelState.UNAVAILABLE
+        NanoCapabilityState.TEMPORARILY_UNAVAILABLE -> LocalModelState.CHECK_FAILED
+        NanoCapabilityState.CHECKING -> LocalModelState.NOT_CHECKED
+    }
+    return LocalAvailabilityStatus(
+        state = mapped,
+        detail = detail,
+        apiName = apiName,
+        checkedAtMillis = checkedAtMillis
+    )
 }

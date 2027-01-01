@@ -54,6 +54,22 @@ data class NotificationSuggestedAction(
     val requiresApproval: Boolean = true
 )
 
+sealed interface OpenNotificationResult {
+    data object Opened : OpenNotificationResult
+    data object MissingIntent : OpenNotificationResult
+    data object CanceledIntent : OpenNotificationResult
+    data class LaunchFailed(val reason: String) : OpenNotificationResult
+}
+
+data class DismissNotificationResult(
+    val removedLocally: Boolean,
+    val cancelledSystemCount: Int,
+    val attemptedSystemCount: Int
+) {
+    val cancelledInSystem: Boolean
+        get() = attemptedSystemCount > 0 && cancelledSystemCount > 0
+}
+
 data class NotificationConversationGroup(
     val conversationKey: String,
     val packageName: String,
@@ -248,6 +264,20 @@ class NotificationGrouper {
             isSummaryAiGenerated = isAiGenerated,
             summaryStatusNote = statusNote,
             summaryTruncated = truncated
+        )
+        groupsByKey[conversationKey] = updated
+        return updated
+    }
+
+    @Synchronized
+    fun updateOriginalActionAvailability(
+        conversationKey: String,
+        available: Boolean
+    ): NotificationConversationGroup? {
+        val existing = groupsByKey[conversationKey] ?: return null
+        val updatedDraft = existing.copy(hasOriginalAction = available)
+        val updated = updatedDraft.copy(
+            suggestedActions = NotificationActionSuggester.suggestFor(updatedDraft)
         )
         groupsByKey[conversationKey] = updated
         return updated

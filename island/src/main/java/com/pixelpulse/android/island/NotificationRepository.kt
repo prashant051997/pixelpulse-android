@@ -1,8 +1,10 @@
 package com.pixelpulse.android.island
 
+import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import com.pixelpulse.android.core.events.EventPriority
@@ -10,9 +12,11 @@ import com.pixelpulse.android.core.events.EventRouter
 import com.pixelpulse.android.core.events.PulseEvent
 import com.pixelpulse.android.core.events.PulseEventSource
 import com.pixelpulse.android.core.notifications.CapturedNotification
+import com.pixelpulse.android.core.notifications.DismissNotificationResult
 import com.pixelpulse.android.core.notifications.NotificationConversationGroup
 import com.pixelpulse.android.core.notifications.NotificationGrouper
 import com.pixelpulse.android.core.notifications.NotificationPrivacyPreferences
+import com.pixelpulse.android.core.notifications.OpenNotificationResult
 import com.pixelpulse.android.intelligence.ConversationTurn
 import com.pixelpulse.android.intelligence.NanoCapabilityState
 import com.pixelpulse.android.intelligence.NotificationSummaryRequest
@@ -41,19 +45,24 @@ object NotificationAccessHelper {
 
 /**
  * Central in-memory coordinator for notification grouping, on-device Gemini Nano summarization,
- * privacy enforcement, and routing compact summaries into [EventRouter].
+ * privacy enforcement, safe PendingIntent opening, and system dismissal via [PulseNotificationListenerService].
  *
- * Zero network calls, zero private text logging, and original system notifications are never cancelled.
+ * Zero network calls and zero private text logging.
  */
 class NotificationIntelligenceRepository(
     private val context: Context,
     private val eventRouter: EventRouter,
     private val summarizationEngine: OnDeviceSummarizationEngine,
-    private val preferencesStore: NotificationPreferencesStore
+    private val preferencesStore: NotificationPreferencesStore,
+    private val notificationAccessChecker: () -> Boolean = { NotificationAccessHelper.isGranted(context) },
+    private val systemNotificationCanceler: (String) -> Boolean = PulseNotificationListenerService::cancelSystemNotification,
+    private val pendingIntentSender: (PendingIntent) -> OpenNotificationResult = { intent ->
+        sendPendingIntentSafely(context, intent)
+    }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val grouper = NotificationGrouper()
-    private val pendingIntents = ConcurrentHashMap<String, PendingIntent>()
+    private val pendingIntentsByRawKey = ConcurrentHashMap<String, PendingIntent>()
     private val activeSummaryJobs = ConcurrentHashMap<String, Job>()
 
     private val _groups = MutableStateFlow<List<NotificationConversationGroup>>(emptyList())
@@ -72,10 +81,11 @@ class NotificationIntelligenceRepository(
                 if (!prefs.enabled) {
                     cancelAllSummaries()
                     grouper.clearAll()
-                    pendingIntents.clear()
+                    pendingIntentsByRawKey.clear()
                     _groups.value = emptyList()
                 } else {
                     val purged = grouper.purgeExcludedPackages(prefs.excludedPackages)
+                    pruneOrphanedIntents(purged)
                     _groups.value = purged
                 }
             }
@@ -94,48 +104,99 @@ class NotificationIntelligenceRepository(
         contentIntent: PendingIntent?
     ) {
         val prefs = _preferences.value
-        if (!NotificationAccessHelper.isGranted(context) || !prefs.enabled) return
+        if (!notificationAccessChecker() || !prefs.enabled) return
 
-        val group = grouper.onNotificationPosted(notification, prefs) ?: return
+        val rawKey = notification.notificationKey.substringBefore('#')
         if (contentIntent != null) {
-            pendingIntents[group.conversationKey] = contentIntent
+            pendingIntentsByRawKey[rawKey] = contentIntent
+        } else {
+            pendingIntentsByRawKey.remove(rawKey)
+        }
+
+        val normalized = notification.copy(hasOriginalAction = contentIntent != null)
+        val group = grouper.onNotificationPosted(normalized, prefs) ?: return
+        val hasLiveIntent = resolvePendingIntent(group) != null
+        val syncedGroup = if (group.hasOriginalAction != hasLiveIntent) {
+            grouper.updateOriginalActionAvailability(group.conversationKey, hasLiveIntent) ?: group
+        } else {
+            group
         }
         _groups.value = grouper.snapshot()
-        publishGroupToIsland(group)
+        publishGroupToIsland(syncedGroup)
 
-        if (prefs.summarizationEnabled && !group.hasRedactedContent && group.messages.isNotEmpty()) {
-            scheduleOnDeviceSummary(group)
+        if (prefs.summarizationEnabled && !syncedGroup.hasRedactedContent && syncedGroup.messages.isNotEmpty()) {
+            scheduleOnDeviceSummary(syncedGroup)
         }
     }
 
     fun onNotificationRemoved(notificationKey: String) {
+        val rawKey = notificationKey.substringBefore('#')
+        pendingIntentsByRawKey.remove(rawKey)
+
         val previousKeys = _groups.value.map { it.conversationKey }.toSet()
         val updated = grouper.onNotificationRemoved(notificationKey)
-        _groups.value = updated
         val remainingKeys = updated.map { it.conversationKey }.toSet()
         val removedKeys = previousKeys - remainingKeys
         removedKeys.forEach { key ->
-            pendingIntents.remove(key)
             activeSummaryJobs.remove(key)?.cancel()
             eventRouter.dismiss("ntf-$key")
         }
+        updated.forEach { group ->
+            val hasLiveIntent = resolvePendingIntent(group) != null
+            if (group.hasOriginalAction != hasLiveIntent) {
+                val fixed = grouper.updateOriginalActionAvailability(group.conversationKey, hasLiveIntent)
+                if (fixed != null) {
+                    publishGroupToIsland(fixed)
+                }
+            }
+        }
+        _groups.value = grouper.snapshot()
     }
 
-    fun openOriginalNotification(conversationKey: String): Boolean {
-        val intent = pendingIntents[conversationKey] ?: return false
-        return runCatching {
-            intent.send()
-            true
-        }.getOrDefault(false)
+    fun openOriginalNotification(conversationKey: String): OpenNotificationResult {
+        val group = _groups.value.firstOrNull { it.conversationKey == conversationKey }
+            ?: return OpenNotificationResult.MissingIntent
+        val entry = resolvePendingIntentEntry(group)
+        if (entry == null) {
+            markOriginalActionUnavailable(conversationKey)
+            return OpenNotificationResult.MissingIntent
+        }
+        val result = pendingIntentSender(entry.second)
+        if (result is OpenNotificationResult.CanceledIntent) {
+            pendingIntentsByRawKey.remove(entry.first)
+            val updatedGroup = _groups.value.firstOrNull { it.conversationKey == conversationKey }
+            if (updatedGroup == null || resolvePendingIntent(updatedGroup) == null) {
+                markOriginalActionUnavailable(conversationKey)
+            }
+        }
+        return result
     }
 
-    fun dismissGroupLocally(conversationKey: String) {
-        val group = _groups.value.firstOrNull { it.conversationKey == conversationKey } ?: return
+    fun dismissGroupLocally(conversationKey: String): DismissNotificationResult {
+        val group = _groups.value.firstOrNull { it.conversationKey == conversationKey }
+            ?: return DismissNotificationResult(
+                removedLocally = false,
+                cancelledSystemCount = 0,
+                attemptedSystemCount = 0
+            )
         activeSummaryJobs.remove(conversationKey)?.cancel()
+
+        val rawKeys = group.messages.map { it.notificationKey.substringBefore('#') }.distinct()
+        var cancelledCount = 0
+        rawKeys.forEach { rawKey ->
+            pendingIntentsByRawKey.remove(rawKey)
+            if (systemNotificationCanceler(rawKey)) {
+                cancelledCount += 1
+            }
+        }
         group.messages.forEach { msg -> grouper.onNotificationRemoved(msg.notificationKey) }
-        pendingIntents.remove(conversationKey)
         _groups.value = grouper.snapshot()
         eventRouter.dismiss("ntf-$conversationKey")
+        return DismissNotificationResult(
+            removedLocally = true,
+            cancelledSystemCount = cancelledCount,
+            attemptedSystemCount = rawKeys.size
+        )
     }
 
     fun updatePreferences(transform: (NotificationPrivacyPreferences) -> NotificationPrivacyPreferences) {
@@ -261,8 +322,60 @@ class NotificationIntelligenceRepository(
         )
     }
 
+    private fun resolvePendingIntentEntry(group: NotificationConversationGroup): Pair<String, PendingIntent>? {
+        for (msg in group.messages.asReversed()) {
+            val rawKey = msg.notificationKey.substringBefore('#')
+            val intent = pendingIntentsByRawKey[rawKey]
+            if (intent != null) return rawKey to intent
+        }
+        return null
+    }
+
+    private fun resolvePendingIntent(group: NotificationConversationGroup): PendingIntent? =
+        resolvePendingIntentEntry(group)?.second
+
+    private fun markOriginalActionUnavailable(conversationKey: String) {
+        val updated = grouper.updateOriginalActionAvailability(conversationKey, false) ?: return
+        _groups.value = grouper.snapshot()
+        publishGroupToIsland(updated)
+    }
+
+    private fun pruneOrphanedIntents(remainingGroups: List<NotificationConversationGroup>) {
+        val activeRawKeys = remainingGroups
+            .flatMap { group -> group.messages.map { it.notificationKey.substringBefore('#') } }
+            .toSet()
+        pendingIntentsByRawKey.keys.removeAll { it !in activeRawKeys }
+    }
+
     private fun cancelAllSummaries() {
         activeSummaryJobs.values.forEach { it.cancel() }
         activeSummaryJobs.clear()
+    }
+
+    companion object {
+        internal fun sendPendingIntentSafely(
+            context: Context,
+            intent: PendingIntent
+        ): OpenNotificationResult = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val mode = if (Build.VERSION.SDK_INT >= 36) {
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
+                } else {
+                    @Suppress("DEPRECATION")
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                }
+                val options = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(mode)
+                    .toBundle()
+                intent.send(context, 0, null, null, null, null, options)
+            } else {
+                intent.send()
+            }
+            OpenNotificationResult.Opened
+        } catch (_: PendingIntent.CanceledException) {
+            OpenNotificationResult.CanceledIntent
+        } catch (t: Throwable) {
+            OpenNotificationResult.LaunchFailed(t.javaClass.simpleName)
+        }
     }
 }

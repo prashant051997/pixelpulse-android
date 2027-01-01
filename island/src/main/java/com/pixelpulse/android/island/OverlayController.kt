@@ -63,6 +63,7 @@ data class OverlayRuntimeState(
 interface OverlayInteractionCallbacks {
     fun onSetExpanded(expanded: Boolean) {}
     fun onDismissEvent(eventId: String) {}
+    fun onOpenNotification(conversationKey: String) {}
     fun onOpenApp() {}
 }
 
@@ -678,7 +679,15 @@ class OverlayController(
             IslandGestureAction.EXPAND -> interactionCallbacks.onSetExpanded(true)
             IslandGestureAction.COLLAPSE -> interactionCallbacks.onSetExpanded(false)
             IslandGestureAction.DISMISS_ACTIVITY -> lastEvent?.let { interactionCallbacks.onDismissEvent(it.id) }
-            IslandGestureAction.OPEN_APP -> interactionCallbacks.onOpenApp()
+            IslandGestureAction.OPEN_APP -> {
+                val notif = lastEvent as? PulseEvent.Notification
+                val key = notif?.conversationKey
+                if (key != null) {
+                    interactionCallbacks.onOpenNotification(key)
+                } else {
+                    interactionCallbacks.onOpenApp()
+                }
+            }
             IslandGestureAction.NONE -> Unit
         }
     }
@@ -703,7 +712,9 @@ class OverlayController(
             view.setPadding(0, 0, 0, 0)
             appIconView?.visibility = View.GONE
             titleView?.visibility = View.GONE
+            titleView?.setOnClickListener(null)
             subtitleView?.visibility = View.GONE
+            subtitleView?.setOnClickListener(null)
             view.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor("#FF000000".toColorInt())
@@ -716,7 +727,9 @@ class OverlayController(
             val padEnd = (8f * density).toInt()
             view.setPadding(0, 0, padEnd, 0)
             titleView?.visibility = View.GONE
+            titleView?.setOnClickListener(null)
             subtitleView?.visibility = View.GONE
+            subtitleView?.setOnClickListener(null)
             appIconView?.apply {
                 visibility = View.VISIBLE
                 contentDescription = "Notification from ${event.appName}"
@@ -762,6 +775,28 @@ class OverlayController(
                 null -> ""
                 else -> event.subtitle
             }
+            // In expanded real-notification mode, tapping the notification content opens the
+            // originating app via its contentIntent instead of silently collapsing.
+            val openClickListener: View.OnClickListener? =
+                if (mode == OverlayIslandMode.EXPANDED &&
+                    event is PulseEvent.Notification &&
+                    event.conversationKey != null &&
+                    event.hasOriginalAction
+                ) {
+                    val key = event.conversationKey!!
+                    View.OnClickListener {
+                        if (currentAppearance.hapticsEnabled) {
+                            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        }
+                        interactionCallbacks.onOpenNotification(key)
+                    }
+                } else {
+                    null
+                }
+            titleView?.setOnClickListener(openClickListener)
+            titleView?.isClickable = openClickListener != null
+            subtitleView?.setOnClickListener(openClickListener)
+            subtitleView?.isClickable = openClickListener != null
             view.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = placement.cornerRadiusPx

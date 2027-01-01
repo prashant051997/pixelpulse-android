@@ -373,7 +373,18 @@ private fun NotificationGroupSummaryCard(
 ) {
     val semantic = PixelPulseThemeDefaults.semanticColors
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (group.hasOriginalAction) {
+                    Modifier.clickable(
+                        onClickLabel = "Open ${group.appName}",
+                        onClick = onOpenOriginal
+                    )
+                } else {
+                    Modifier
+                }
+            ),
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
@@ -486,26 +497,39 @@ private fun NotificationGroupSummaryCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text("Dismiss")
+                if (!group.hasOriginalAction) {
+                    Text(
+                        text = "Original app link unavailable",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
-                if (group.hasOriginalAction) {
-                    OutlinedButton(
-                        onClick = onOpenOriginal,
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = onDismiss,
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.OpenInNew,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Open")
+                        Text("Dismiss")
+                    }
+                    if (group.hasOriginalAction) {
+                        OutlinedButton(
+                            onClick = onOpenOriginal,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Open")
+                        }
                     }
                 }
             }

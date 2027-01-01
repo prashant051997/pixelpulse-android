@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pixelpulse.android.PixelPulseUiState
+import com.pixelpulse.android.core.events.PulseEventSource
 import com.pixelpulse.android.core.theme.PixelPulseThemeDefaults
 import com.pixelpulse.android.island.OverlayActivationState
 import com.pixelpulse.android.island.PulseIslandPreviewCard
@@ -45,6 +47,8 @@ fun HomeScreen(
     onTurnOffOverlay: () -> Unit,
     onToggleIslandExpanded: () -> Unit,
     onDismissEvent: (String) -> Unit,
+    onOpenNotification: (String) -> Unit,
+    onCheckLocalAi: () -> Unit,
     onOpenIsland: () -> Unit,
     onOpenFeatures: () -> Unit,
     onOpenAppearance: () -> Unit,
@@ -89,9 +93,14 @@ fun HomeScreen(
                 isExpanded = state.routingState.isExpanded,
                 onToggleExpanded = onToggleIslandExpanded,
                 onDismissEvent = onDismissEvent,
+                onOpenNotification = onOpenNotification,
                 appearance = state.appearance,
-                showSimulatedBadge = true,
-                helperText = "Tap the island to try expanding it"
+                showSimulatedBadge = state.routingState.activeEvent?.source != PulseEventSource.SYSTEM_PUBLIC_API,
+                helperText = if (state.routingState.activeEvent?.source == PulseEventSource.SYSTEM_PUBLIC_API) {
+                    "Tap to expand or open the originating app"
+                } else {
+                    "Tap the island to try expanding it"
+                }
             )
         }
 
@@ -206,9 +215,23 @@ fun HomeScreen(
                         icon = Icons.Rounded.AutoAwesome,
                         accent = semantic.info,
                         title = "On-device summaries",
-                        subtitle = "Gemini Nano • ${state.nanoCapability.state.label}",
+                        subtitle = "Gemini Nano • ${state.nanoCapability.state.label}\n${state.nanoCapability.detail}",
                         onClick = onOpenFeatures
                     )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 54.dp, end = 12.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.Start
+                    ) {
+                        TextButton(
+                            onClick = onCheckLocalAi,
+                            enabled = !state.isCheckingLocalAi,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text(if (state.isCheckingLocalAi) "Checking…" else "Check availability")
+                        }
+                    }
                     RowDivider()
                     CapabilityRow(
                         icon = Icons.Rounded.Lock,

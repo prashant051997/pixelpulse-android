@@ -125,6 +125,12 @@ class MainActivity : ComponentActivity() {
                     viewModel.clearBanner()
                 }
 
+                LaunchedEffect(currentRoute) {
+                    if (currentRoute == PulseTab.HOME.route) {
+                        viewModel.refreshLocalAiIfStale()
+                    }
+                }
+
                 val transitionDuration = when (state.appearance.animationStyle) {
                     IslandAnimationStyle.MINIMAL -> 0
                     IslandAnimationStyle.SNAPPY -> 140
@@ -187,6 +193,8 @@ class MainActivity : ComponentActivity() {
                                 onTurnOffOverlay = { viewModel.setOverlayMasterSwitch(false) },
                                 onToggleIslandExpanded = viewModel::toggleIslandExpanded,
                                 onDismissEvent = viewModel::dismissEvent,
+                                onOpenNotification = viewModel::openOriginalNotification,
+                                onCheckLocalAi = { viewModel.checkLocalAiAvailability(force = true) },
                                 onOpenIsland = {
                                     navController.navigate(PulseTab.ISLAND.route) { launchSingleTop = true }
                                 },
@@ -293,7 +301,7 @@ class MainActivity : ComponentActivity() {
                         composable(PulseRoutes.AI_PREFERENCES) {
                             AiPreferencesScreen(
                                 state = state,
-                                onCheckLocalAi = viewModel::checkLocalAiAvailability,
+                                onCheckLocalAi = { viewModel.checkLocalAiAvailability(force = true) },
                                 onDownloadNanoModel = viewModel::downloadNanoModel,
                                 onToggleLocalAiFlag = { enabled ->
                                     viewModel.toggleFeatureFlag(
@@ -315,7 +323,7 @@ class MainActivity : ComponentActivity() {
                         composable(PulseRoutes.ADVANCED) {
                             AdvancedSettingsScreen(
                                 state = state,
-                                onCheckLocalAi = viewModel::checkLocalAiAvailability,
+                                onCheckLocalAi = { viewModel.checkLocalAiAvailability(force = true) },
                                 onSaveApiKey = viewModel::saveApiKey,
                                 onClearApiKey = viewModel::clearApiKey,
                                 onTriggerConsentPreviewDemo = viewModel::triggerConsentPreviewDemo,
@@ -364,5 +372,6 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshOverlayPermissionAndGeometry()
+        viewModel.refreshLocalAiIfStale()
     }
 }

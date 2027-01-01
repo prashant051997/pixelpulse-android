@@ -78,7 +78,8 @@ fun PulseIslandPreviewCard(
     modifier: Modifier = Modifier,
     appearance: AppearancePreferences = AppearancePreferences(),
     showSimulatedBadge: Boolean = true,
-    helperText: String? = null
+    helperText: String? = null,
+    onOpenNotification: ((String) -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
 
@@ -191,6 +192,12 @@ fun PulseIslandPreviewCard(
                                 onDismissEvent = { id ->
                                     triggerHaptic()
                                     onDismissEvent(id)
+                                },
+                                onOpenNotification = onOpenNotification?.let { callback ->
+                                    { key ->
+                                        triggerHaptic()
+                                        callback(key)
+                                    }
                                 }
                             )
                         }
@@ -359,15 +366,25 @@ private fun ExpandedIslandSurface(
     queuedCount: Int,
     appearance: AppearancePreferences,
     onCollapse: () -> Unit,
-    onDismissEvent: (String) -> Unit
+    onDismissEvent: (String) -> Unit,
+    onOpenNotification: ((String) -> Unit)? = null
 ) {
     val accent = eventAccentColor(event)
     val (surfaceColor, borderColor) = pillColors(appearance.surfaceStyle, accent)
+    val realNotifKey = (event as? PulseEvent.Notification)
+        ?.takeIf { it.conversationKey != null && it.hasOriginalAction && onOpenNotification != null }
+        ?.conversationKey
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onCollapse),
+            .clickable {
+                if (realNotifKey != null) {
+                    onOpenNotification?.invoke(realNotifKey)
+                } else {
+                    onCollapse()
+                }
+            },
         shape = RoundedCornerShape(24.dp),
         color = surfaceColor,
         border = BorderStroke(1.dp, borderColor)
@@ -425,7 +442,11 @@ private fun ExpandedIslandSurface(
                     IconButton(onClick = { onDismissEvent(event.id) }) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Dismiss preview",
+                            contentDescription = if (event is PulseEvent.Notification && event.conversationKey != null) {
+                                "Dismiss notification"
+                            } else {
+                                "Dismiss preview"
+                            },
                             tint = PixelPulseColors.OnAmoledMuted
                         )
                     }
@@ -499,6 +520,27 @@ private fun ExpandedIslandSurface(
                         style = MaterialTheme.typography.labelSmall,
                         color = if (event.isAiSummary) PixelPulseColors.PulseCyan else PixelPulseColors.PulseMint
                     )
+                    if (event.conversationKey != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (event.hasOriginalAction) {
+                                    "Tap to open ${event.appName}"
+                                } else {
+                                    "Original app link unavailable"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PixelPulseColors.OnAmoledMuted
+                            )
+                            androidx.compose.material3.TextButton(onClick = onCollapse) {
+                                Text("Collapse", color = PixelPulseColors.OnAmoled)
+                            }
+                        }
+                    }
                 }
 
                 null -> Unit

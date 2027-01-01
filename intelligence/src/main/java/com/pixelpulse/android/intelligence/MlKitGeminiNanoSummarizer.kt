@@ -43,53 +43,70 @@ class MlKitGeminiNanoSummarizer(
     )
     override val capability: StateFlow<NanoCapabilityStatus> = _capability.asStateFlow()
 
-    private val mutex = Mutex()
+    private val checkMutex = Mutex()
+    private val clientsLock = Any()
     private val clients = mutableMapOf<Triple<SupportedSummaryLanguage, Int, Boolean>, Summarizer>()
 
     override suspend fun checkAvailability(): NanoCapabilityStatus = withContext(Dispatchers.IO) {
-        _capability.value = NanoCapabilityStatus(
-            state = NanoCapabilityState.CHECKING,
-            detail = "Checking on-device Gemini Nano support via AICore."
-        )
-        val status = runCatching {
-            val client = getOrCreateClient(
-                language = SupportedSummaryLanguage.ENGLISH,
-                maxBullets = 1,
-                autoTruncate = true
+        checkMutex.withLock {
+            val previous = _capability.value
+            val key = Triple(SupportedSummaryLanguage.ENGLISH, 1, true)
+            _capability.value = NanoCapabilityStatus(
+                state = NanoCapabilityState.CHECKING,
+                detail = "Checking on-device Gemini Nano support via AICore."
             )
-            when (client.checkFeatureStatus().awaitCancellable()) {
-                FeatureStatus.AVAILABLE -> NanoCapabilityStatus(
-                    state = NanoCapabilityState.READY,
-                    detail = "On-device Gemini Nano summarization is ready."
+            val status = try {
+                val client = getOrCreateClient(
+                    language = key.first,
+                    maxBullets = key.second,
+                    autoTruncate = key.third
                 )
+                when (client.checkFeatureStatus().awaitCancellable()) {
+                    FeatureStatus.AVAILABLE -> NanoCapabilityStatus(
+                        state = NanoCapabilityState.READY,
+                        detail = "On-device Gemini Nano summarization is ready."
+                    )
 
-                FeatureStatus.DOWNLOADABLE -> NanoCapabilityStatus(
-                    state = NanoCapabilityState.DOWNLOAD_REQUIRED,
-                    detail = "Supported on this phone. Download the on-device model to start."
-                )
+                    FeatureStatus.DOWNLOADABLE -> NanoCapabilityStatus(
+                        state = NanoCapabilityState.DOWNLOAD_REQUIRED,
+                        detail = "Supported on this phone. Download the on-device model to start."
+                    )
 
-                FeatureStatus.DOWNLOADING -> NanoCapabilityStatus(
-                    state = NanoCapabilityState.DOWNLOADING,
-                    detail = "AICore is downloading the on-device summarization model."
-                )
+                    FeatureStatus.DOWNLOADING -> NanoCapabilityStatus(
+                        state = NanoCapabilityState.DOWNLOADING,
+                        detail = "AICore is downloading the on-device summarization model."
+                    )
 
-                FeatureStatus.UNAVAILABLE -> NanoCapabilityStatus(
-                    state = NanoCapabilityState.UNSUPPORTED,
-                    detail = "This device or runtime doesn't support on-device summarization."
-                )
+                    FeatureStatus.UNAVAILABLE -> NanoCapabilityStatus(
+                        state = NanoCapabilityState.UNSUPPORTED,
+                        detail = "This device or runtime doesn't support on-device summarization."
+                    )
 
-                else -> NanoCapabilityStatus(
-                    state = NanoCapabilityState.TEMPORARILY_UNAVAILABLE,
-                    detail = "AICore returned an unrecognized status."
-                )
+                    else -> NanoCapabilityStatus(
+                        state = NanoCapabilityState.TEMPORARILY_UNAVAILABLE,
+                        detail = "AICore returned an unrecognized status."
+                    )
+                }
+            } catch (ce: CancellationException) {
+                // Never leave capability stuck on CHECKING when caller cancels.
+                _capability.value = if (previous.state == NanoCapabilityState.CHECKING) {
+                    NanoCapabilityStatus(
+                        state = NanoCapabilityState.TEMPORARILY_UNAVAILABLE,
+                        detail = "Availability check was interrupted. Tap to try again."
+                    )
+                } else {
+                    previous
+                }
+                throw ce
+            } catch (error: Throwable) {
+                // Drop cached Summarizer so the next check creates a fresh AICore binding.
+                evictClient(key)
+                PrivacyLogger.w(TAG, "Summarization status check failed: ${error.javaClass.simpleName}")
+                mapThrowableToCapability(error)
             }
-        }.getOrElse { error ->
-            if (error is CancellationException) throw error
-            PrivacyLogger.w(TAG, "Summarization status check failed: ${error.javaClass.simpleName}")
-            mapThrowableToCapability(error)
+            _capability.value = status
+            status
         }
-        _capability.value = status
-        status
     }
 
     override suspend fun downloadModel(): NanoCapabilityStatus = withContext(Dispatchers.IO) {
@@ -110,46 +127,51 @@ class MlKitGeminiNanoSummarizer(
             return@withContext failed
         }
 
-        val result = suspendCancellableCoroutine<NanoCapabilityStatus> { cont ->
-            var expectedBytes = 0L
-            val future = client.downloadFeature(object : DownloadCallback {
-                override fun onDownloadStarted(bytesToDownload: Long) {
-                    expectedBytes = bytesToDownload
-                    _capability.value = NanoCapabilityStatus(
-                        state = NanoCapabilityState.DOWNLOADING,
-                        detail = "Downloading on-device model via AICore.",
-                        totalBytesToDownload = bytesToDownload
-                    )
-                }
-
-                override fun onDownloadProgress(totalBytesDownloaded: Long) {
-                    _capability.value = NanoCapabilityStatus(
-                        state = NanoCapabilityState.DOWNLOADING,
-                        detail = "Downloading on-device model via AICore.",
-                        downloadedBytes = totalBytesDownloaded,
-                        totalBytesToDownload = expectedBytes
-                    )
-                }
-
-                override fun onDownloadCompleted() {
-                    if (cont.isActive) {
-                        cont.resume(
-                            NanoCapabilityStatus(
-                                state = NanoCapabilityState.READY,
-                                detail = "On-device Gemini Nano summarization is ready."
-                            )
+        val result = try {
+            suspendCancellableCoroutine<NanoCapabilityStatus> { cont ->
+                var expectedBytes = 0L
+                val future = client.downloadFeature(object : DownloadCallback {
+                    override fun onDownloadStarted(bytesToDownload: Long) {
+                        expectedBytes = bytesToDownload
+                        _capability.value = NanoCapabilityStatus(
+                            state = NanoCapabilityState.DOWNLOADING,
+                            detail = "Downloading on-device model via AICore.",
+                            totalBytesToDownload = bytesToDownload
                         )
                     }
-                }
 
-                override fun onDownloadFailed(e: GenAiException) {
-                    PrivacyLogger.w(TAG, "Model download failed with code ${e.errorCode}")
-                    if (cont.isActive) {
-                        cont.resume(mapGenAiErrorCode(e.errorCode))
+                    override fun onDownloadProgress(totalBytesDownloaded: Long) {
+                        _capability.value = NanoCapabilityStatus(
+                            state = NanoCapabilityState.DOWNLOADING,
+                            detail = "Downloading on-device model via AICore.",
+                            downloadedBytes = totalBytesDownloaded,
+                            totalBytesToDownload = expectedBytes
+                        )
                     }
-                }
-            })
-            cont.invokeOnCancellation { future.cancel(true) }
+
+                    override fun onDownloadCompleted() {
+                        if (cont.isActive) {
+                            cont.resume(
+                                NanoCapabilityStatus(
+                                    state = NanoCapabilityState.READY,
+                                    detail = "On-device Gemini Nano summarization is ready."
+                                )
+                            )
+                        }
+                    }
+
+                    override fun onDownloadFailed(e: GenAiException) {
+                        PrivacyLogger.w(TAG, "Model download failed with code ${e.errorCode}")
+                        if (cont.isActive) {
+                            cont.resume(mapGenAiErrorCode(e.errorCode))
+                        }
+                    }
+                })
+                cont.invokeOnCancellation { future.cancel(true) }
+            }
+        } catch (ce: CancellationException) {
+            _capability.value = current
+            throw ce
         }
         _capability.value = result
         result
@@ -228,21 +250,28 @@ class MlKitGeminiNanoSummarizer(
         }
 
     override fun close() {
-        val toClose = clients.values.toList()
-        clients.clear()
+        val toClose = synchronized(clientsLock) {
+            clients.values.toList().also { clients.clear() }
+        }
         toClose.forEach { client ->
             runCatching { client.close() }
                 .onFailure { PrivacyLogger.w(TAG, "Failed closing summarizer: ${it.javaClass.simpleName}") }
         }
     }
 
-    private suspend fun getOrCreateClient(
+    private fun evictClient(key: Triple<SupportedSummaryLanguage, Int, Boolean>) {
+        val stale = synchronized(clientsLock) { clients.remove(key) } ?: return
+        runCatching { stale.close() }
+            .onFailure { PrivacyLogger.w(TAG, "Failed closing stale summarizer: ${it.javaClass.simpleName}") }
+    }
+
+    private fun getOrCreateClient(
         language: SupportedSummaryLanguage,
         maxBullets: Int,
         autoTruncate: Boolean
-    ): Summarizer = mutex.withLock {
+    ): Summarizer = synchronized(clientsLock) {
         val key = Triple(language, maxBullets, autoTruncate)
-        clients[key]?.let { return@withLock it }
+        clients[key]?.let { return@synchronized it }
 
         val mlLanguage = when (language) {
             SupportedSummaryLanguage.ENGLISH -> SummarizerOptions.Language.ENGLISH
