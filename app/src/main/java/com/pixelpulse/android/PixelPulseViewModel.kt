@@ -11,7 +11,6 @@ import com.pixelpulse.android.core.appearance.AppearancePreferences
 import com.pixelpulse.android.core.events.EventRouter
 import com.pixelpulse.android.core.events.IslandRoutingState
 import com.pixelpulse.android.core.events.PulseEvent
-import com.pixelpulse.android.core.layout.CutoutAwareLayoutStrategy
 import com.pixelpulse.android.core.layout.OverlayPlacement
 import com.pixelpulse.android.core.registry.FeatureFlagRepository
 import com.pixelpulse.android.core.registry.FeatureId
@@ -29,6 +28,7 @@ import com.pixelpulse.android.intelligence.LocalModelState
 import com.pixelpulse.android.island.AppearancePreferencesStore
 import com.pixelpulse.android.island.DisplayGeometryReader
 import com.pixelpulse.android.island.OverlayController
+import com.pixelpulse.android.island.OverlayInteractionCallbacks
 import com.pixelpulse.android.island.OverlayPermissionHelper
 import com.pixelpulse.android.island.OverlayRuntimeState
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -76,13 +76,31 @@ class PixelPulseViewModel @Inject constructor(
         PixelPulseUiState(
             featureFlags = featureFlagRepository.flags.value,
             overlayState = overlayController.state.value,
+            geometryPlacement = overlayController.state.value.lastPlacement,
             cloudConsentState = consentManager.state.value
         )
     )
     val uiState: StateFlow<PixelPulseUiState> = _uiState.asStateFlow()
 
     init {
-        refreshGeometry()
+        overlayController.setInteractionCallbacks(object : OverlayInteractionCallbacks {
+            override fun onSetExpanded(expanded: Boolean) {
+                eventRouter.setExpanded(expanded)
+            }
+
+            override fun onDismissEvent(eventId: String) {
+                eventRouter.dismiss(eventId)
+            }
+
+            override fun onOpenApp() {
+                val launchIntent = context.packageManager
+                    .getLaunchIntentForPackage(context.packageName)
+                    ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                if (launchIntent != null) {
+                    runCatching { context.startActivity(launchIntent) }
+                }
+            }
+        })
         observeStreams()
     }
 
@@ -91,7 +109,6 @@ class PixelPulseViewModel @Inject constructor(
             appearanceStore.preferences.collect { prefs ->
                 _uiState.update { it.copy(appearance = prefs) }
                 overlayController.applyAppearance(prefs)
-                refreshGeometry()
             }
         }
         viewModelScope.launch {
@@ -107,7 +124,12 @@ class PixelPulseViewModel @Inject constructor(
         }
         viewModelScope.launch {
             overlayController.state.collect { overlay ->
-                _uiState.update { it.copy(overlayState = overlay) }
+                _uiState.update {
+                    it.copy(
+                        overlayState = overlay,
+                        geometryPlacement = overlay.lastPlacement
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -129,12 +151,10 @@ class PixelPulseViewModel @Inject constructor(
 
     fun refreshOverlayPermissionAndGeometry() {
         overlayController.refreshPermission()
-        refreshGeometry()
     }
 
     fun refreshCameraDiagnostics() {
         overlayController.refreshDiagnostics()
-        refreshGeometry()
         showBanner("Camera alignment diagnostics refreshed.")
     }
 
@@ -152,26 +172,6 @@ class PixelPulseViewModel @Inject constructor(
         clipboard.setPrimaryClip(clip)
         showBanner("Camera alignment diagnostics copied to clipboard.")
         return report
-    }
-
-    private fun refreshGeometry() {
-        val snapshot = DisplayGeometryReader.read(context)
-        val appearance = _uiState.value.appearance
-        val mode = when {
-            _uiState.value.routingState.activeEvent == null ->
-                com.pixelpulse.android.core.layout.OverlayIslandMode.IDLE
-            _uiState.value.routingState.isExpanded ->
-                com.pixelpulse.android.core.layout.OverlayIslandMode.EXPANDED
-            else ->
-                com.pixelpulse.android.core.layout.OverlayIslandMode.ACTIVE
-        }
-        val placement = CutoutAwareLayoutStrategy.computeCameraAnchoredPlacement(
-            snapshot = snapshot,
-            mode = mode,
-            activeWidthDp = appearance.islandSize.widthDp,
-            extraTopSpacingDp = appearance.extraTopSpacingDp
-        )
-        _uiState.update { it.copy(geometryPlacement = placement) }
     }
 
     fun updateAppearance(transform: (AppearancePreferences) -> AppearancePreferences) {
@@ -293,7 +293,6 @@ class PixelPulseViewModel @Inject constructor(
 
     fun setOverlayMasterSwitch(enabled: Boolean): Boolean {
         val applied = overlayController.setMasterSwitchEnabled(enabled)
-        refreshGeometry()
         if (enabled && !applied) {
             showBanner("Allow display over other apps first.")
         }

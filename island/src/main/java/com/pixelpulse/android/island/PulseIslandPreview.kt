@@ -221,11 +221,12 @@ private fun CompactIslandPill(
     val accent = eventAccentColor(event)
     val (surfaceColor, borderColor) = pillColors(appearance.surfaceStyle, accent)
 
-    // Idle state: match camera cutout diameter tightly with minimal ring — never a wide pill.
+    // Idle state: match camera cutout diameter tightly with configurable margin — never a wide pill.
     if (event == null) {
+        val idleSize = (22f + appearance.idleMarginDp * 2f).dp
         Surface(
             modifier = Modifier
-                .size(28.dp)
+                .size(idleSize)
                 .clip(CircleShape)
                 .clickable(onClick = onClick),
             shape = CircleShape,

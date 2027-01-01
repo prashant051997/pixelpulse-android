@@ -180,6 +180,19 @@ fun AppearanceScreen(
         item {
             OptionCard(title = "Position and spacing") {
                 Text(
+                    text = "Idle camera ring margin: ${appearance.idleMarginDp.roundToInt()} dp",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PixelPulseColors.OnAmoledMuted
+                )
+                Slider(
+                    value = appearance.idleMarginDp,
+                    onValueChange = { value ->
+                        onUpdateAppearance { it.copy(idleMarginDp = value) }
+                    },
+                    valueRange = AppearancePreferences.MIN_IDLE_MARGIN_DP..AppearancePreferences.MAX_IDLE_MARGIN_DP
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
                     text = "Distance below your camera cutout: +${appearance.extraTopSpacingDp.roundToInt()} dp",
                     style = MaterialTheme.typography.bodySmall,
                     color = PixelPulseColors.OnAmoledMuted
@@ -192,7 +205,7 @@ fun AppearanceScreen(
                     valueRange = AppearancePreferences.MIN_EXTRA_SPACING_DP..AppearancePreferences.MAX_EXTRA_SPACING_DP
                 )
                 Text(
-                    text = "Always stays below your status bar and privacy indicators.",
+                    text = "Always stays anchored to your camera cutout and safe indicators.",
                     style = MaterialTheme.typography.labelSmall,
                     color = PixelPulseColors.OnAmoledMuted
                 )

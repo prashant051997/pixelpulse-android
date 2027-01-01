@@ -35,49 +35,15 @@ class DataStoreAppearancePreferencesStore(
         val DYNAMIC_COLORS = booleanPreferencesKey("dynamic_colors")
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val EXTRA_TOP_SPACING_DP = floatPreferencesKey("extra_top_spacing_dp")
+        val IDLE_MARGIN_DP = floatPreferencesKey("idle_margin_dp")
     }
 
     override val preferences: Flow<AppearancePreferences> =
-        context.appearanceDataStore.data.map { prefs ->
-            AppearancePreferences(
-                islandSize = prefs[Keys.ISLAND_SIZE]
-                    ?.let { name -> IslandSize.entries.firstOrNull { it.name == name } }
-                    ?: IslandSize.STANDARD,
-                animationStyle = prefs[Keys.ANIMATION_STYLE]
-                    ?.let { name -> IslandAnimationStyle.entries.firstOrNull { it.name == name } }
-                    ?: IslandAnimationStyle.GENTLE,
-                surfaceStyle = prefs[Keys.SURFACE_STYLE]
-                    ?.let { name -> IslandSurfaceStyle.entries.firstOrNull { it.name == name } }
-                    ?: IslandSurfaceStyle.PURE_BLACK,
-                dynamicColors = prefs[Keys.DYNAMIC_COLORS] ?: true,
-                hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
-                extraTopSpacingDp = (prefs[Keys.EXTRA_TOP_SPACING_DP] ?: 0f).coerceIn(
-                    AppearancePreferences.MIN_EXTRA_SPACING_DP,
-                    AppearancePreferences.MAX_EXTRA_SPACING_DP
-                )
-            )
-        }
+        context.appearanceDataStore.data.map(::decode)
 
     override suspend fun update(transform: (AppearancePreferences) -> AppearancePreferences) {
         context.appearanceDataStore.edit { prefs ->
-            val current = AppearancePreferences(
-                islandSize = prefs[Keys.ISLAND_SIZE]
-                    ?.let { name -> IslandSize.entries.firstOrNull { it.name == name } }
-                    ?: IslandSize.STANDARD,
-                animationStyle = prefs[Keys.ANIMATION_STYLE]
-                    ?.let { name -> IslandAnimationStyle.entries.firstOrNull { it.name == name } }
-                    ?: IslandAnimationStyle.GENTLE,
-                surfaceStyle = prefs[Keys.SURFACE_STYLE]
-                    ?.let { name -> IslandSurfaceStyle.entries.firstOrNull { it.name == name } }
-                    ?: IslandSurfaceStyle.PURE_BLACK,
-                dynamicColors = prefs[Keys.DYNAMIC_COLORS] ?: true,
-                hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
-                extraTopSpacingDp = (prefs[Keys.EXTRA_TOP_SPACING_DP] ?: 0f).coerceIn(
-                    AppearancePreferences.MIN_EXTRA_SPACING_DP,
-                    AppearancePreferences.MAX_EXTRA_SPACING_DP
-                )
-            )
-            val updated = transform(current)
+            val updated = transform(decode(prefs))
             prefs[Keys.ISLAND_SIZE] = updated.islandSize.name
             prefs[Keys.ANIMATION_STYLE] = updated.animationStyle.name
             prefs[Keys.SURFACE_STYLE] = updated.surfaceStyle.name
@@ -87,6 +53,32 @@ class DataStoreAppearancePreferencesStore(
                 AppearancePreferences.MIN_EXTRA_SPACING_DP,
                 AppearancePreferences.MAX_EXTRA_SPACING_DP
             )
+            prefs[Keys.IDLE_MARGIN_DP] = updated.idleMarginDp.coerceIn(
+                AppearancePreferences.MIN_IDLE_MARGIN_DP,
+                AppearancePreferences.MAX_IDLE_MARGIN_DP
+            )
         }
     }
+
+    private fun decode(prefs: Preferences): AppearancePreferences = AppearancePreferences(
+        islandSize = prefs[Keys.ISLAND_SIZE]
+            ?.let { name -> IslandSize.entries.firstOrNull { it.name == name } }
+            ?: IslandSize.STANDARD,
+        animationStyle = prefs[Keys.ANIMATION_STYLE]
+            ?.let { name -> IslandAnimationStyle.entries.firstOrNull { it.name == name } }
+            ?: IslandAnimationStyle.GENTLE,
+        surfaceStyle = prefs[Keys.SURFACE_STYLE]
+            ?.let { name -> IslandSurfaceStyle.entries.firstOrNull { it.name == name } }
+            ?: IslandSurfaceStyle.PURE_BLACK,
+        dynamicColors = prefs[Keys.DYNAMIC_COLORS] ?: true,
+        hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
+        extraTopSpacingDp = (prefs[Keys.EXTRA_TOP_SPACING_DP] ?: 0f).coerceIn(
+            AppearancePreferences.MIN_EXTRA_SPACING_DP,
+            AppearancePreferences.MAX_EXTRA_SPACING_DP
+        ),
+        idleMarginDp = (prefs[Keys.IDLE_MARGIN_DP] ?: 3f).coerceIn(
+            AppearancePreferences.MIN_IDLE_MARGIN_DP,
+            AppearancePreferences.MAX_IDLE_MARGIN_DP
+        )
+    )
 }

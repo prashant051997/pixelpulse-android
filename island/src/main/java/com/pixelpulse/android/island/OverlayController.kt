@@ -1,18 +1,25 @@
 package com.pixelpulse.android.island
 
+import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.text.TextUtils
 import android.util.TypedValue
+import android.view.GestureDetector
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.graphics.toColorInt
 import com.pixelpulse.android.core.appearance.AppearancePreferences
+import com.pixelpulse.android.core.appearance.IslandAnimationStyle
 import com.pixelpulse.android.core.appearance.IslandSurfaceStyle
 import com.pixelpulse.android.core.events.PulseEvent
 import com.pixelpulse.android.core.layout.CameraAlignmentDiagnostics
@@ -21,6 +28,7 @@ import com.pixelpulse.android.core.layout.CutoutRect
 import com.pixelpulse.android.core.layout.OverlayIslandMode
 import com.pixelpulse.android.core.layout.OverlayPlacement
 import com.pixelpulse.android.core.logging.PrivacyLogger
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,21 +57,30 @@ data class OverlayRuntimeState(
 )
 
 /**
+ * Callbacks invoked when the user interacts directly with the floating overlay.
+ */
+interface OverlayInteractionCallbacks {
+    fun onSetExpanded(expanded: Boolean) {}
+    fun onDismissEvent(eventId: String) {}
+    fun onOpenApp() {}
+}
+
+/**
  * Safe, camera-anchored WindowManager overlay controller.
  *
- * Coordinate-space invariant (fixes Pixel 10 double-inset bug):
- * - Uses `Gravity.TOP | Gravity.START`.
- * - On API 30+, sets `layoutInDisplayCutoutMode = LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS`
- *   AND `fitInsetsTypes = 0` so `(x, y)` map directly to physical screen pixels
- *   instead of being shifted down below the status bar and cutout by WindowManager.
- * - On API 29, sets `layoutInDisplayCutoutMode = LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`.
- * - Never adds status bar inset on top of `DisplayCutout` coordinates.
+ * Coordinate-space invariant (fixes Pixel 10 477px shift & tall oval bug):
+ * - Placement ALWAYS uses full-screen `(0, 0)` display geometry from [DisplayGeometryReader.read]
+ *   with `Gravity.TOP | Gravity.START`, `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` (API 30+),
+ *   and `fitInsetsTypes = 0`.
+ * - NEVER feeds untranslated `overlayView.rootWindowInsets` back into placement math.
+ * - Idle state is strictly circular (`width == height`) anchored on the estimated camera aperture.
+ * - Active/Expanded states animate horizontally from the same camera anchor with controlled height.
  *
  * Safety invariants:
  * - Never attaches and NEVER sets [OverlayRuntimeState.masterSwitchEnabled] to `true`
  *   when `SYSTEM_ALERT_WINDOW` permission is denied.
- * - Uses `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL` so system dialogs and back
- *   gestures remain completely unobstructed.
+ * - Uses `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL` so touches outside the pill pass straight
+ *   through to system notifications, status bar, and underlying apps.
  * - Detaches cleanly when disabled or revoked. Uses NO foreground service and NO wake lock.
  */
 class OverlayController(
@@ -71,7 +88,7 @@ class OverlayController(
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
 
-    // Declare mutable backing fields before _state because initialState() runs immediately
+    // Declare all mutable backing fields BEFORE _state because initialState() runs immediately
     // and invokes buildDiagnosticsSnapshot(), which reads currentAppearance.
     private var overlayView: LinearLayout? = null
     private var titleView: TextView? = null
@@ -79,9 +96,15 @@ class OverlayController(
     private var lastEvent: PulseEvent? = null
     private var lastExpanded: Boolean = false
     private var currentAppearance: AppearancePreferences = AppearancePreferences()
+    private var sizeAnimator: ValueAnimator? = null
+    private var interactionCallbacks: OverlayInteractionCallbacks = object : OverlayInteractionCallbacks {}
 
     private val _state = MutableStateFlow(initialState())
     val state: StateFlow<OverlayRuntimeState> = _state.asStateFlow()
+
+    fun setInteractionCallbacks(callbacks: OverlayInteractionCallbacks) {
+        interactionCallbacks = callbacks
+    }
 
     private fun initialState(): OverlayRuntimeState {
         if (windowManager == null) {
@@ -93,16 +116,22 @@ class OverlayController(
             )
         }
         val granted = OverlayPermissionHelper.canDrawOverlays(context)
+        val geometry = DisplayGeometryReader.read(context)
+        val placement = computePlacement(geometry, OverlayIslandMode.IDLE)
         val diag = buildDiagnosticsSnapshot(
+            geometry = geometry,
             mode = OverlayIslandMode.IDLE,
-            placement = null,
+            placement = placement,
             attached = false,
             measuredRect = null,
+            overlayOriginX = 0,
+            overlayOriginY = 0,
             viewInsetsSource = "WindowManager.currentWindowMetrics (detached)"
         )
         return OverlayRuntimeState(
             hasPermission = granted,
             activationState = if (granted) OverlayActivationState.DISABLED else OverlayActivationState.NEEDS_PERMISSION,
+            lastPlacement = placement,
             diagnostics = diag,
             statusMessage = if (granted) {
                 "Ready to turn on."
@@ -118,23 +147,21 @@ class OverlayController(
     }
 
     fun refreshDiagnostics() {
-        val mode = resolveMode(lastEvent, lastExpanded)
+        val mode = CutoutAwareLayoutStrategy.resolveMode(lastEvent != null, lastExpanded)
         val view = overlayView
         if (view != null && _state.value.isOverlayShowing) {
             captureMeasuredDiagnostics(view, mode, _state.value.lastPlacement)
         } else {
             val geometry = DisplayGeometryReader.read(context)
-            val placement = CutoutAwareLayoutStrategy.computeCameraAnchoredPlacement(
-                snapshot = geometry,
-                mode = mode,
-                activeWidthDp = currentAppearance.islandSize.widthDp,
-                extraTopSpacingDp = currentAppearance.extraTopSpacingDp
-            )
+            val placement = computePlacement(geometry, mode)
             val diag = buildDiagnosticsSnapshot(
+                geometry = geometry,
                 mode = mode,
                 placement = placement,
                 attached = false,
                 measuredRect = null,
+                overlayOriginX = 0,
+                overlayOriginY = 0,
                 viewInsetsSource = "WindowManager.currentWindowMetrics (detached)"
             )
             _state.value = _state.value.copy(
@@ -279,34 +306,31 @@ class OverlayController(
         refreshDiagnostics()
     }
 
-    private fun resolveMode(event: PulseEvent?, isExpanded: Boolean): OverlayIslandMode = when {
-        event == null -> OverlayIslandMode.IDLE
-        isExpanded -> OverlayIslandMode.EXPANDED
-        else -> OverlayIslandMode.ACTIVE
-    }
+    private fun computePlacement(
+        geometry: com.pixelpulse.android.core.layout.DisplayGeometrySnapshot,
+        mode: OverlayIslandMode
+    ): OverlayPlacement = CutoutAwareLayoutStrategy.computeCameraAnchoredPlacement(
+        snapshot = geometry,
+        mode = mode,
+        activeWidthDp = currentAppearance.islandSize.widthDp,
+        extraTopSpacingDp = currentAppearance.extraTopSpacingDp,
+        idleMarginDp = currentAppearance.idleMarginDp
+    )
 
     private fun attachOrUpdateOverlay(event: PulseEvent?, isExpanded: Boolean) {
         val wm = windowManager ?: return
-        val mode = resolveMode(event, isExpanded)
-        val geometry = DisplayGeometryReader.read(context, overlayView?.rootWindowInsets)
-        val placement = CutoutAwareLayoutStrategy.computeCameraAnchoredPlacement(
-            snapshot = geometry,
-            mode = mode,
-            activeWidthDp = currentAppearance.islandSize.widthDp,
-            extraTopSpacingDp = currentAppearance.extraTopSpacingDp
-        )
+        val mode = CutoutAwareLayoutStrategy.resolveMode(event != null, isExpanded)
+
+        // Always read authoritative full-screen display geometry (origin = (0, 0)).
+        // Passing overlayView.rootWindowInsets without origin translation caused the 477px shift.
+        val geometry = DisplayGeometryReader.read(context)
+        val placement = computePlacement(geometry, mode)
 
         val view = overlayView ?: buildMinimalPillView()
         applyModeAndStyle(view, mode, placement, event)
 
-        val targetHeight = if (mode == OverlayIslandMode.IDLE) {
-            placement.heightPx
-        } else {
-            WindowManager.LayoutParams.WRAP_CONTENT
-        }
-
         if (overlayView == null) {
-            val params = buildWindowLayoutParams(placement, targetHeight)
+            val params = buildWindowLayoutParams(placement)
             try {
                 wm.addView(view, params)
                 overlayView = view
@@ -334,16 +358,9 @@ class OverlayController(
                 return
             }
         } else {
-            val params = (view.layoutParams as? WindowManager.LayoutParams)?.apply {
-                width = placement.maxWidthPx
-                height = targetHeight
-                gravity = Gravity.TOP or Gravity.START
-                x = placement.xOffsetPx
-                y = placement.yOffsetPx
-                applyCutoutAndInsetFlags(this)
-            }
+            val params = view.layoutParams as? WindowManager.LayoutParams
             if (params != null) {
-                runCatching { wm.updateViewLayout(view, params) }
+                animateLayoutUpdate(wm, view, params, placement)
             }
             _state.value = _state.value.copy(
                 activationState = OverlayActivationState.ENABLED,
@@ -357,7 +374,7 @@ class OverlayController(
             )
         }
 
-        // Measure actual on-screen coordinates once WindowManager lays out the view.
+        // Measure actual on-screen coordinates once WindowManager finishes laying out the view.
         view.post {
             if (overlayView === view) {
                 captureMeasuredDiagnostics(view, mode, placement)
@@ -365,13 +382,61 @@ class OverlayController(
         }
     }
 
+    private fun animateLayoutUpdate(
+        wm: WindowManager,
+        view: View,
+        params: WindowManager.LayoutParams,
+        target: OverlayPlacement
+    ) {
+        sizeAnimator?.cancel()
+        val durationMs = when (currentAppearance.animationStyle) {
+            IslandAnimationStyle.MINIMAL -> 0L
+            IslandAnimationStyle.SNAPPY -> 140L
+            IslandAnimationStyle.GENTLE -> 240L
+        }
+        val startW = params.width
+        val startH = params.height
+        val startX = params.x
+        val startY = params.y
+
+        if (durationMs == 0L || (startW == target.maxWidthPx && startH == target.heightPx && startX == target.xOffsetPx && startY == target.yOffsetPx)) {
+            params.width = target.maxWidthPx
+            params.height = target.heightPx
+            params.gravity = Gravity.TOP or Gravity.START
+            params.x = target.xOffsetPx
+            params.y = target.yOffsetPx
+            applyCutoutAndInsetFlags(params)
+            runCatching { wm.updateViewLayout(view, params) }
+            return
+        }
+
+        sizeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = durationMs
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                if (overlayView !== view) {
+                    anim.cancel()
+                    return@addUpdateListener
+                }
+                val f = anim.animatedValue as Float
+                params.width = (startW + (target.maxWidthPx - startW) * f).roundToInt()
+                params.height = (startH + (target.heightPx - startH) * f).roundToInt()
+                params.gravity = Gravity.TOP or Gravity.START
+                params.x = (startX + (target.xOffsetPx - startX) * f).roundToInt()
+                params.y = (startY + (target.yOffsetPx - startY) * f).roundToInt()
+                applyCutoutAndInsetFlags(params)
+                runCatching { wm.updateViewLayout(view, params) }
+            }
+            start()
+        }
+    }
+
     private fun buildWindowLayoutParams(
-        placement: OverlayPlacement,
-        heightPx: Int
+        placement: OverlayPlacement
     ): WindowManager.LayoutParams =
         WindowManager.LayoutParams(
             placement.maxWidthPx,
-            heightPx,
+            placement.heightPx,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -388,7 +453,7 @@ class OverlayController(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             params.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            // Critical: prevents WindowManager from shifting y=0 below status bar / cutout.
+            // Prevents WindowManager from shifting y=0 below status bar / cutout.
             params.fitInsetsTypes = 0
         } else {
             params.layoutInDisplayCutoutMode =
@@ -403,28 +468,37 @@ class OverlayController(
     ) {
         val location = IntArray(2)
         view.getLocationOnScreen(location)
+        val originX = location[0]
+        val originY = location[1]
         val measured = if (view.width > 0 && view.height > 0) {
             CutoutRect(
-                leftPx = location[0],
-                topPx = location[1],
-                rightPx = location[0] + view.width,
-                bottomPx = location[1] + view.height
+                leftPx = originX,
+                topPx = originY,
+                rightPx = originX + view.width,
+                bottomPx = originY + view.height
             )
         } else {
             null
         }
         val rootInsets = view.rootWindowInsets
-        val geometry = DisplayGeometryReader.read(context, rootInsets)
-        val updatedPlacement = CutoutAwareLayoutStrategy.computeCameraAnchoredPlacement(
-            snapshot = geometry,
-            mode = mode,
-            activeWidthDp = currentAppearance.islandSize.widthDp,
-            extraTopSpacingDp = currentAppearance.extraTopSpacingDp
-        )
+        // Explicitly translate window-local rootWindowInsets by the overlay's measured screen origin
+        // so diagnostics accurately compare raw vs transformed bounds without a 477px shift.
+        val geometry = if (rootInsets != null) {
+            DisplayGeometryReader.read(
+                context = context,
+                overrideWindowInsets = rootInsets,
+                windowOriginX = originX,
+                windowOriginY = originY,
+                insetsSourceLabel = "overlayView.rootWindowInsets (translated by ($originX, $originY))"
+            )
+        } else {
+            DisplayGeometryReader.read(context)
+        }
+        val updatedPlacement = placement ?: computePlacement(geometry, mode)
         val params = view.layoutParams as? WindowManager.LayoutParams
         val diag = CameraAlignmentDiagnostics(
             geometry = geometry,
-            cameraRect = updatedPlacement.cameraRect,
+            cameraRect = updatedPlacement.cameraRect ?: geometry.detectTopCameraRect(),
             islandMode = mode,
             overlayAttached = true,
             layoutParamsWidthPx = params?.width ?: updatedPlacement.maxWidthPx,
@@ -438,11 +512,10 @@ class OverlayController(
             plannedCenterXPx = updatedPlacement.plannedCenterXPx,
             plannedCenterYPx = updatedPlacement.plannedCenterYPx,
             measuredRect = measured,
-            windowInsetsSource = if (rootInsets != null) {
-                "overlayView.rootWindowInsets"
-            } else {
-                "WindowManager.currentWindowMetrics"
-            }
+            windowInsetsSource = geometry.insetsSourceLabel,
+            aperture = updatedPlacement.aperture ?: geometry.detectTopCameraAperture(),
+            overlayWindowOriginXPx = originX,
+            overlayWindowOriginYPx = originY
         )
         _state.value = _state.value.copy(
             lastPlacement = updatedPlacement,
@@ -451,38 +524,35 @@ class OverlayController(
     }
 
     private fun buildDiagnosticsSnapshot(
+        geometry: com.pixelpulse.android.core.layout.DisplayGeometrySnapshot,
         mode: OverlayIslandMode,
-        placement: OverlayPlacement?,
+        placement: OverlayPlacement,
         attached: Boolean,
         measuredRect: CutoutRect?,
+        overlayOriginX: Int,
+        overlayOriginY: Int,
         viewInsetsSource: String
-    ): CameraAlignmentDiagnostics {
-        val geometry = DisplayGeometryReader.read(context)
-        val effective = placement ?: CutoutAwareLayoutStrategy.computeCameraAnchoredPlacement(
-            snapshot = geometry,
-            mode = mode,
-            activeWidthDp = currentAppearance.islandSize.widthDp,
-            extraTopSpacingDp = currentAppearance.extraTopSpacingDp
-        )
-        return CameraAlignmentDiagnostics(
-            geometry = geometry,
-            cameraRect = effective.cameraRect,
-            islandMode = mode,
-            overlayAttached = attached,
-            layoutParamsWidthPx = effective.maxWidthPx,
-            layoutParamsHeightPx = effective.heightPx,
-            gravityLabel = effective.gravityLabel,
-            layoutParamsX = effective.xOffsetPx,
-            layoutParamsY = effective.yOffsetPx,
-            appliedStatusBarInsetPx = effective.appliedStatusBarInsetPx,
-            cutoutLayoutModeLabel = cutoutModeLabel(),
-            fitInsetsTypesLabel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) "0 (none)" else "N/A (API 29)",
-            plannedCenterXPx = effective.plannedCenterXPx,
-            plannedCenterYPx = effective.plannedCenterYPx,
-            measuredRect = measuredRect,
-            windowInsetsSource = viewInsetsSource
-        )
-    }
+    ): CameraAlignmentDiagnostics = CameraAlignmentDiagnostics(
+        geometry = geometry,
+        cameraRect = placement.cameraRect,
+        islandMode = mode,
+        overlayAttached = attached,
+        layoutParamsWidthPx = placement.maxWidthPx,
+        layoutParamsHeightPx = placement.heightPx,
+        gravityLabel = placement.gravityLabel,
+        layoutParamsX = placement.xOffsetPx,
+        layoutParamsY = placement.yOffsetPx,
+        appliedStatusBarInsetPx = placement.appliedStatusBarInsetPx,
+        cutoutLayoutModeLabel = cutoutModeLabel(),
+        fitInsetsTypesLabel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) "0 (none)" else "N/A (API 29)",
+        plannedCenterXPx = placement.plannedCenterXPx,
+        plannedCenterYPx = placement.plannedCenterYPx,
+        measuredRect = measuredRect,
+        windowInsetsSource = viewInsetsSource,
+        aperture = placement.aperture,
+        overlayWindowOriginXPx = overlayOriginX,
+        overlayWindowOriginYPx = overlayOriginY
+    )
 
     private fun cutoutModeLabel(): String =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -491,13 +561,16 @@ class OverlayController(
             "LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES"
         }
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun buildMinimalPillView(): LinearLayout {
         val density = context.resources.displayMetrics.density
+        val swipeThresholdPx = 28f * density
 
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             elevation = 6f * density
+            contentDescription = "PixelPulse floating island"
         }
 
         val title = TextView(context).apply {
@@ -518,9 +591,82 @@ class OverlayController(
         container.addView(title)
         container.addView(subtitle)
 
+        val gestureDetector = GestureDetector(
+            context,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent): Boolean = true
+
+                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                    val mode = CutoutAwareLayoutStrategy.resolveMode(lastEvent != null, lastExpanded)
+                    dispatchGestureAction(
+                        view = container,
+                        action = IslandGestureHandler.onSingleTap(mode, lastEvent != null),
+                        isLongPress = false
+                    )
+                    return true
+                }
+
+                override fun onLongPress(e: MotionEvent) {
+                    dispatchGestureAction(
+                        view = container,
+                        action = IslandGestureHandler.onLongPress(),
+                        isLongPress = true
+                    )
+                }
+
+                override fun onFling(
+                    e1: MotionEvent?,
+                    e2: MotionEvent,
+                    velocityX: Float,
+                    velocityY: Float
+                ): Boolean {
+                    if (e1 == null) return false
+                    val mode = CutoutAwareLayoutStrategy.resolveMode(lastEvent != null, lastExpanded)
+                    val action = IslandGestureHandler.onSwipe(
+                        deltaX = e2.rawX - e1.rawX,
+                        deltaY = e2.rawY - e1.rawY,
+                        thresholdPx = swipeThresholdPx,
+                        mode = mode,
+                        hasActiveEvent = lastEvent != null
+                    )
+                    if (action != IslandGestureAction.NONE) {
+                        dispatchGestureAction(view = container, action = action, isLongPress = false)
+                        return true
+                    }
+                    return false
+                }
+            }
+        )
+
+        container.setOnTouchListener { _, event ->
+            gestureDetector.onTouchEvent(event)
+        }
+
         titleView = title
         subtitleView = subtitle
         return container
+    }
+
+    private fun dispatchGestureAction(
+        view: View,
+        action: IslandGestureAction,
+        isLongPress: Boolean
+    ) {
+        if (currentAppearance.hapticsEnabled && action != IslandGestureAction.NONE) {
+            val constant = if (isLongPress) {
+                HapticFeedbackConstants.LONG_PRESS
+            } else {
+                HapticFeedbackConstants.VIRTUAL_KEY
+            }
+            view.performHapticFeedback(constant)
+        }
+        when (action) {
+            IslandGestureAction.EXPAND -> interactionCallbacks.onSetExpanded(true)
+            IslandGestureAction.COLLAPSE -> interactionCallbacks.onSetExpanded(false)
+            IslandGestureAction.DISMISS_ACTIVITY -> lastEvent?.let { interactionCallbacks.onDismissEvent(it.id) }
+            IslandGestureAction.OPEN_APP -> interactionCallbacks.onOpenApp()
+            IslandGestureAction.NONE -> Unit
+        }
     }
 
     private fun applyModeAndStyle(
@@ -537,22 +683,19 @@ class OverlayController(
         }
 
         if (mode == OverlayIslandMode.IDLE) {
-            // Match physical camera diameter as a sleek circular cutout ring — no wide pill or text.
+            // Strictly circular AMOLED-black cutout ring — no text, no elongated oval.
             view.setPadding(0, 0, 0, 0)
             titleView?.visibility = View.GONE
             subtitleView?.visibility = View.GONE
-            val radius = (placement.maxWidthPx.coerceAtLeast(placement.heightPx)) / 2f
             view.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                cornerRadius = radius
-                setColor(bgHex.toColorInt())
+                setColor("#FF000000".toColorInt())
                 setStroke((1.2f * density).toInt().coerceAtLeast(1), strokeHex.toColorInt())
             }
         } else {
             val padH = (currentAppearance.islandSize.horizontalPaddingDp * density).toInt()
             val padV = (8f * density).toInt()
-            val extraTop = ((placement.cameraRect?.heightPx ?: 0) / 3).coerceAtLeast(0)
-            view.setPadding(padH, padV + if (mode == OverlayIslandMode.EXPANDED) extraTop else 0, padH, padV)
+            view.setPadding(padH, padV, padH, padV)
             titleView?.visibility = View.VISIBLE
             subtitleView?.visibility = if (mode == OverlayIslandMode.EXPANDED) View.VISIBLE else View.GONE
             titleView?.text = event?.title.orEmpty()
@@ -563,7 +706,7 @@ class OverlayController(
             }
             view.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 28f * density
+                cornerRadius = placement.cornerRadiusPx
                 setColor(bgHex.toColorInt())
                 setStroke((1f * density).toInt().coerceAtLeast(1), strokeHex.toColorInt())
             }
@@ -571,6 +714,8 @@ class OverlayController(
     }
 
     private fun detachOverlay() {
+        sizeAnimator?.cancel()
+        sizeAnimator = null
         val wm = windowManager ?: return
         val view = overlayView ?: return
         try {
