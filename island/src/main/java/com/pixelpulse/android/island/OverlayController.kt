@@ -71,15 +71,17 @@ class OverlayController(
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
 
-    private val _state = MutableStateFlow(initialState())
-    val state: StateFlow<OverlayRuntimeState> = _state.asStateFlow()
-
+    // Declare mutable backing fields before _state because initialState() runs immediately
+    // and invokes buildDiagnosticsSnapshot(), which reads currentAppearance.
     private var overlayView: LinearLayout? = null
     private var titleView: TextView? = null
     private var subtitleView: TextView? = null
     private var lastEvent: PulseEvent? = null
     private var lastExpanded: Boolean = false
     private var currentAppearance: AppearancePreferences = AppearancePreferences()
+
+    private val _state = MutableStateFlow(initialState())
+    val state: StateFlow<OverlayRuntimeState> = _state.asStateFlow()
 
     private fun initialState(): OverlayRuntimeState {
         if (windowManager == null) {
