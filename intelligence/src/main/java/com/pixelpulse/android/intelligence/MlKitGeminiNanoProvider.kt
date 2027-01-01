@@ -80,7 +80,7 @@ class MlKitGeminiNanoProvider : LocalIntelligenceProvider {
         if (status.state != LocalModelState.AVAILABLE) {
             return IntelligenceResult.LocalUnavailable(
                 status = status,
-                message = "On-device Gemini Nano is not available (${status.displayName})."
+                message = "On-device Gemini Nano is not available (${status.state.displayName})."
             )
         }
 

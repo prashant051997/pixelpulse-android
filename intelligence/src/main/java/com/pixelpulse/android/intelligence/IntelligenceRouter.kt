@@ -22,7 +22,7 @@ class IntelligenceRouter(
         if (status.state != LocalModelState.AVAILABLE) {
             return IntelligenceResult.LocalUnavailable(
                 status = status,
-                message = "On-device AI is not ready (${status.displayName}). No data was sent to the cloud."
+                message = "On-device AI is not ready (${status.state.displayName}). No data was sent to the cloud."
             )
         }
         return localProvider.generate(request)
