@@ -1,6 +1,5 @@
 package com.pixelpulse.android.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -33,7 +34,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pixelpulse.android.PixelPulseUiState
-import com.pixelpulse.android.core.theme.PixelPulseColors
+import com.pixelpulse.android.core.theme.PixelPulseThemeDefaults
 import com.pixelpulse.android.island.OverlayActivationState
 import com.pixelpulse.android.island.PulseIslandPreviewCard
 
@@ -49,18 +50,19 @@ fun HomeScreen(
     onOpenAppearance: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val semantic = PixelPulseThemeDefaults.semanticColors
     val activation = state.overlayState.activationState
     val statusColor = when (activation) {
-        OverlayActivationState.ENABLED -> PixelPulseColors.PulseMint
-        OverlayActivationState.NEEDS_PERMISSION -> PixelPulseColors.PulseAmber
-        OverlayActivationState.DISABLED -> PixelPulseColors.OnAmoledMuted
-        OverlayActivationState.NOT_SUPPORTED -> PixelPulseColors.PulseCoral
+        OverlayActivationState.ENABLED -> semantic.positive
+        OverlayActivationState.NEEDS_PERMISSION -> semantic.warning
+        OverlayActivationState.DISABLED -> MaterialTheme.colorScheme.onSurfaceVariant
+        OverlayActivationState.NOT_SUPPORTED -> semantic.critical
     }
 
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
@@ -68,17 +70,18 @@ fun HomeScreen(
             Text(
                 text = "PixelPulse",
                 style = MaterialTheme.typography.displaySmall,
-                color = PixelPulseColors.OnAmoled
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 4.dp)
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "A calm, floating island built to feel at home on your Pixel.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = PixelPulseColors.OnAmoledMuted
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
             )
         }
 
-        // Visual floating island preview
         item {
             PulseIslandPreviewCard(
                 activeEvent = state.routingState.activeEvent,
@@ -92,13 +95,11 @@ fun HomeScreen(
             )
         }
 
-        // Single activation status card with ONE clear primary action
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                color = PixelPulseColors.SurfaceContainerLow,
-                border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
                     Row(
@@ -115,13 +116,13 @@ fun HomeScreen(
                                     OverlayActivationState.NOT_SUPPORTED -> "Not available here"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
-                                color = PixelPulseColors.OnAmoled
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = state.overlayState.statusMessage,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = PixelPulseColors.OnAmoledMuted
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
@@ -134,7 +135,7 @@ fun HomeScreen(
                         OverlayActivationState.NEEDS_PERMISSION -> {
                             Button(
                                 onClick = onPrimarySetupAction,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             ) {
                                 Text("Get started")
                             }
@@ -143,7 +144,7 @@ fun HomeScreen(
                         OverlayActivationState.DISABLED -> {
                             Button(
                                 onClick = onPrimarySetupAction,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             ) {
                                 Text("Turn on floating island")
                             }
@@ -156,13 +157,13 @@ fun HomeScreen(
                             ) {
                                 Button(
                                     onClick = onOpenAppearance,
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                 ) {
                                     Text("Customize")
                                 }
                                 OutlinedButton(
                                     onClick = onTurnOffOverlay,
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                 ) {
                                     Text("Turn off")
                                 }
@@ -175,20 +176,18 @@ fun HomeScreen(
             }
         }
 
-        // Small capability overview
         item {
             Text(
                 text = "What it can do",
                 style = MaterialTheme.typography.labelMedium,
-                color = PixelPulseColors.OnAmoledMuted,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
             Spacer(modifier = Modifier.height(8.dp))
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                color = PixelPulseColors.SurfaceContainerLow,
-                border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column {
                     CapabilityRow(
@@ -201,7 +200,7 @@ fun HomeScreen(
                     RowDivider()
                     CapabilityRow(
                         icon = Icons.Rounded.AutoAwesome,
-                        accent = PixelPulseColors.PulseCyan,
+                        accent = semantic.info,
                         title = "Helpful suggestions",
                         subtitle = "Smart actions that always wait for your tap",
                         onClick = onOpenFeatures
@@ -209,7 +208,7 @@ fun HomeScreen(
                     RowDivider()
                     CapabilityRow(
                         icon = Icons.Rounded.Lock,
-                        accent = PixelPulseColors.PulseMint,
+                        accent = semantic.positive,
                         title = "Private by default",
                         subtitle = "Runs on your phone with cloud AI turned off",
                         onClick = onOpenFeatures
@@ -251,6 +250,7 @@ private fun CapabilityRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 64.dp)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -261,23 +261,23 @@ private fun CapabilityRow(
             tint = accent,
             modifier = Modifier.size(22.dp)
         )
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                color = PixelPulseColors.OnAmoled
+                color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = PixelPulseColors.OnAmoledMuted
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         Icon(
             imageVector = Icons.Rounded.ChevronRight,
             contentDescription = null,
-            tint = PixelPulseColors.OnAmoledMuted,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp)
         )
     }
@@ -285,11 +285,8 @@ private fun CapabilityRow(
 
 @Composable
 internal fun RowDivider() {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .height(1.dp),
-        color = PixelPulseColors.OutlineDivider
-    ) {}
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        color = MaterialTheme.colorScheme.outlineVariant
+    )
 }

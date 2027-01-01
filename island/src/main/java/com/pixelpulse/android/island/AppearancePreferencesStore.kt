@@ -12,6 +12,7 @@ import com.pixelpulse.android.core.appearance.AppearancePreferences
 import com.pixelpulse.android.core.appearance.IslandAnimationStyle
 import com.pixelpulse.android.core.appearance.IslandSize
 import com.pixelpulse.android.core.appearance.IslandSurfaceStyle
+import com.pixelpulse.android.core.appearance.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -29,6 +30,7 @@ class DataStoreAppearancePreferencesStore(
 ) : AppearancePreferencesStore {
 
     private object Keys {
+        val THEME_MODE = stringPreferencesKey("theme_mode")
         val ISLAND_SIZE = stringPreferencesKey("island_size")
         val ANIMATION_STYLE = stringPreferencesKey("animation_style")
         val SURFACE_STYLE = stringPreferencesKey("surface_style")
@@ -44,6 +46,7 @@ class DataStoreAppearancePreferencesStore(
     override suspend fun update(transform: (AppearancePreferences) -> AppearancePreferences) {
         context.appearanceDataStore.edit { prefs ->
             val updated = transform(decode(prefs))
+            prefs[Keys.THEME_MODE] = updated.themeMode.name
             prefs[Keys.ISLAND_SIZE] = updated.islandSize.name
             prefs[Keys.ANIMATION_STYLE] = updated.animationStyle.name
             prefs[Keys.SURFACE_STYLE] = updated.surfaceStyle.name
@@ -61,6 +64,9 @@ class DataStoreAppearancePreferencesStore(
     }
 
     private fun decode(prefs: Preferences): AppearancePreferences = AppearancePreferences(
+        themeMode = prefs[Keys.THEME_MODE]
+            ?.let { name -> ThemeMode.entries.firstOrNull { it.name == name } }
+            ?: ThemeMode.SYSTEM,
         islandSize = prefs[Keys.ISLAND_SIZE]
             ?.let { name -> IslandSize.entries.firstOrNull { it.name == name } }
             ?: IslandSize.STANDARD,

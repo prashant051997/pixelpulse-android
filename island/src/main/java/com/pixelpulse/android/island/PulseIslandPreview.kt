@@ -91,8 +91,7 @@ fun PulseIslandPreviewCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
-        color = PixelPulseColors.SurfaceContainerLow,
-        border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+        color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(
             modifier = Modifier
@@ -115,17 +114,17 @@ fun PulseIslandPreviewCard(
                     Text(
                         text = "9:41",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                        color = PixelPulseColors.OnAmoledMuted
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (showSimulatedBadge) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = PixelPulseColors.SurfaceContainerHigh
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
                         ) {
                             Text(
                                 text = "Preview",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = PixelPulseColors.OnAmoledMuted,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
@@ -204,7 +203,7 @@ fun PulseIslandPreviewCard(
                 Text(
                     text = helperText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = PixelPulseColors.OnAmoledMuted
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

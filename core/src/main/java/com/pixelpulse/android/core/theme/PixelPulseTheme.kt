@@ -1,21 +1,31 @@
 package com.pixelpulse.android.core.theme
 
 import android.os.Build
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.pixelpulse.android.core.appearance.ThemeMode
 
 /**
- * Pixel-inspired AMOLED-friendly dark palette for PixelPulse 2.0.
- * Uses pure black for power savings on OLED panels and crisp tonal layering.
+ * Pixel-inspired fallback palette tokens and dark cutout surface constants.
+ *
+ * UI screens should prefer `MaterialTheme.colorScheme.*` and `PixelPulseTheme.semanticColors.*`
+ * so both light and dark themes (and Material You Dynamic Color) adapt seamlessly.
  */
 object PixelPulseColors {
     val AmoledBlack = Color(0xFF000000)
@@ -41,6 +51,66 @@ object PixelPulseColors {
     val OutlineDivider = Color(0xFF1A222E)
 }
 
+/**
+ * Theme-aware semantic status colors engineered for readable contrast on BOTH
+ * light and dark stock Android surfaces.
+ */
+@Immutable
+data class PixelPulseSemanticColors(
+    val positive: Color,
+    val warning: Color,
+    val critical: Color,
+    val info: Color
+)
+
+private val DarkSemanticColors = PixelPulseSemanticColors(
+    positive = Color(0xFF81C995),
+    warning = Color(0xFFFDD663),
+    critical = Color(0xFFF28B82),
+    info = Color(0xFF7CE2F2)
+)
+
+private val LightSemanticColors = PixelPulseSemanticColors(
+    positive = Color(0xFF137333),
+    warning = Color(0xFFB06000),
+    critical = Color(0xFFB3261E),
+    info = Color(0xFF006874)
+)
+
+val LocalPixelPulseSemanticColors = staticCompositionLocalOf { DarkSemanticColors }
+
+private val PixelPulseLightColorScheme = lightColorScheme(
+    primary = Color(0xFF0B57D0),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFD3E3FD),
+    onPrimaryContainer = Color(0xFF041E49),
+    secondary = Color(0xFF006874),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFC4E7F0),
+    onSecondaryContainer = Color(0xFF001F24),
+    tertiary = Color(0xFF146C2E),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFC4EED0),
+    onTertiaryContainer = Color(0xFF072711),
+    background = Color(0xFFF8F9FA),
+    onBackground = Color(0xFF1F1F1F),
+    surface = Color(0xFFF8F9FA),
+    onSurface = Color(0xFF1F1F1F),
+    surfaceVariant = Color(0xFFE8EAED),
+    onSurfaceVariant = Color(0xFF444746),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFFFFFF),
+    surfaceContainer = Color(0xFFF1F3F4),
+    surfaceContainerHigh = Color(0xFFE9EEF6),
+    surfaceContainerHighest = Color(0xFFDDE3EA),
+    outline = Color(0xFF747775),
+    outlineVariant = Color(0xFFE0E2E0),
+    error = Color(0xFFB3261E),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFF9DEDC),
+    onErrorContainer = Color(0xFF410E0B)
+)
+
 private val PixelPulseDarkColorScheme = darkColorScheme(
     primary = PixelPulseColors.PixelBlue,
     onPrimary = PixelPulseColors.PixelBlueDark,
@@ -54,19 +124,19 @@ private val PixelPulseDarkColorScheme = darkColorScheme(
     onTertiary = Color(0xFF00391D),
     tertiaryContainer = PixelPulseColors.PulseMintContainer,
     onTertiaryContainer = Color(0xFFC8F5D4),
-    background = PixelPulseColors.AmoledBlack,
+    background = Color(0xFF0E1014),
     onBackground = PixelPulseColors.OnAmoled,
-    surface = PixelPulseColors.AmoledBlack,
+    surface = Color(0xFF0E1014),
     onSurface = PixelPulseColors.OnAmoled,
     surfaceVariant = PixelPulseColors.SurfaceContainerHigh,
-    onSurfaceVariant = PixelPulseColors.OnAmoledMuted,
-    surfaceContainerLowest = PixelPulseColors.SurfaceContainerLowest,
-    surfaceContainerLow = PixelPulseColors.SurfaceContainerLow,
-    surfaceContainer = PixelPulseColors.SurfaceContainer,
-    surfaceContainerHigh = PixelPulseColors.SurfaceContainerHigh,
-    surfaceContainerHighest = PixelPulseColors.SurfaceContainerHighest,
-    outline = PixelPulseColors.Hairline,
-    outlineVariant = Color(0xFF1C2430),
+    onSurfaceVariant = Color(0xFFB5BFCC),
+    surfaceContainerLowest = Color(0xFF090B0E),
+    surfaceContainerLow = Color(0xFF16191F),
+    surfaceContainer = Color(0xFF1C2027),
+    surfaceContainerHigh = Color(0xFF252A33),
+    surfaceContainerHighest = Color(0xFF2F3641),
+    outline = Color(0xFF47505E),
+    outlineVariant = Color(0xFF252A33),
     error = PixelPulseColors.PulseCoral,
     onError = Color(0xFF601410),
     errorContainer = PixelPulseColors.PulseCoralContainer,
@@ -76,20 +146,20 @@ private val PixelPulseDarkColorScheme = darkColorScheme(
 private val PixelPulseTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Normal,
         fontSize = 32.sp,
         lineHeight = 38.sp,
-        letterSpacing = (-0.5).sp
+        letterSpacing = (-0.25).sp
     ),
     headlineSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Medium,
         fontSize = 22.sp,
         lineHeight = 28.sp
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Medium,
         fontSize = 16.sp,
         lineHeight = 22.sp
     ),
@@ -102,8 +172,8 @@ private val PixelPulseTypography = Typography(
     bodySmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp
+        fontSize = 13.sp,
+        lineHeight = 18.sp
     ),
     labelMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -117,33 +187,50 @@ private val PixelPulseTypography = Typography(
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.3.sp
+        letterSpacing = 0.2.sp
     )
 )
 
+object PixelPulseThemeDefaults {
+    val semanticColors: PixelPulseSemanticColors
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalPixelPulseSemanticColors.current
+}
+
+/**
+ * Resolves whether dark mode is active for a given [ThemeMode] and system state.
+ */
+fun resolveIsDarkTheme(themeMode: ThemeMode, systemIsDark: Boolean): Boolean = when (themeMode) {
+    ThemeMode.SYSTEM -> systemIsDark
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK -> true
+}
+
 @Composable
 fun PixelPulseTheme(
-    dynamicColors: Boolean = false,
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    dynamicColors: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val colorScheme = if (dynamicColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        dynamicDarkColorScheme(context).copy(
-            background = PixelPulseColors.AmoledBlack,
-            surface = PixelPulseColors.AmoledBlack,
-            surfaceContainerLowest = PixelPulseColors.SurfaceContainerLowest,
-            surfaceContainerLow = PixelPulseColors.SurfaceContainerLow,
-            surfaceContainer = PixelPulseColors.SurfaceContainer,
-            surfaceContainerHigh = PixelPulseColors.SurfaceContainerHigh,
-            surfaceContainerHighest = PixelPulseColors.SurfaceContainerHighest
-        )
-    } else {
-        PixelPulseDarkColorScheme
+    val isDark = resolveIsDarkTheme(themeMode, isSystemInDarkTheme())
+    val useDynamic = dynamicColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    val colorScheme = when {
+        useDynamic && isDark -> dynamicDarkColorScheme(context)
+        useDynamic && !isDark -> dynamicLightColorScheme(context)
+        isDark -> PixelPulseDarkColorScheme
+        else -> PixelPulseLightColorScheme
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = PixelPulseTypography,
-        content = content
-    )
+    val semanticColors = if (isDark) DarkSemanticColors else LightSemanticColors
+
+    CompositionLocalProvider(LocalPixelPulseSemanticColors provides semanticColors) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = PixelPulseTypography,
+            content = content
+        )
+    }
 }

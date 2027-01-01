@@ -1,6 +1,5 @@
 package com.pixelpulse.android.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,12 +40,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pixelpulse.android.PixelPulseUiState
 import com.pixelpulse.android.core.registry.FeatureId
-import com.pixelpulse.android.core.theme.PixelPulseColors
+import com.pixelpulse.android.core.theme.PixelPulseThemeDefaults
 
 /**
- * User-friendly Features screen grouped into Daily Experience, Smart Features, and Mini Tools.
- * Shows only genuinely implemented capabilities as interactive controls; planned items are
- * clearly marked instead of simulated with fake toggles.
+ * Pixel-native Features screen grouped into Daily experience, Smart features, and Mini tools.
+ * Shows only genuinely implemented capabilities as interactive controls.
  */
 @Composable
 fun FeaturesScreen(
@@ -55,10 +54,12 @@ fun FeaturesScreen(
     onOpenAiPreferences: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val semantic = PixelPulseThemeDefaults.semanticColors
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
@@ -66,25 +67,25 @@ fun FeaturesScreen(
             Text(
                 text = "Features",
                 style = MaterialTheme.typography.displaySmall,
-                color = PixelPulseColors.OnAmoled
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 4.dp)
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "Simple controls for what PixelPulse shows and suggests.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = PixelPulseColors.OnAmoledMuted
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
             )
         }
 
-        // Daily Experience
         item {
             SectionLabel("Daily experience")
             Spacer(modifier = Modifier.height(8.dp))
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                color = PixelPulseColors.SurfaceContainerLow,
-                border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column {
                     FeatureActionRow(
@@ -97,7 +98,7 @@ fun FeaturesScreen(
                     RowDivider()
                     FeatureActionRow(
                         icon = Icons.Rounded.MusicNote,
-                        accent = PixelPulseColors.PulseCyan,
+                        accent = semantic.info,
                         title = "Music",
                         subtitle = "Interactive preview ready • Live playback coming later",
                         onClick = { onOpenIslandPreset(IslandPreviewPreset.MUSIC) }
@@ -105,7 +106,7 @@ fun FeaturesScreen(
                     RowDivider()
                     FeatureActionRow(
                         icon = Icons.Rounded.BatteryChargingFull,
-                        accent = PixelPulseColors.PulseMint,
+                        accent = semantic.positive,
                         title = "Charging",
                         subtitle = "Interactive preview ready • Live battery coming later",
                         onClick = { onOpenIslandPreset(IslandPreviewPreset.CHARGING) }
@@ -113,7 +114,7 @@ fun FeaturesScreen(
                     RowDivider()
                     FeatureActionRow(
                         icon = Icons.Rounded.Timer,
-                        accent = PixelPulseColors.PulseAmber,
+                        accent = semantic.warning,
                         title = "Timers",
                         subtitle = "Interactive preview ready • Live timers coming later",
                         onClick = { onOpenIslandPreset(IslandPreviewPreset.TIMER) }
@@ -124,25 +125,23 @@ fun FeaturesScreen(
             Text(
                 text = "Navigation activities aren't available in this version yet.",
                 style = MaterialTheme.typography.bodySmall,
-                color = PixelPulseColors.OnAmoledMuted,
-                modifier = Modifier.padding(horizontal = 6.dp)
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp)
             )
         }
 
-        // Smart Features
         item {
             SectionLabel("Smart features")
             Spacer(modifier = Modifier.height(8.dp))
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                color = PixelPulseColors.SurfaceContainerLow,
-                border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column {
                     FeatureToggleRow(
                         icon = Icons.Rounded.Lightbulb,
-                        accent = PixelPulseColors.PulseAmber,
+                        accent = semantic.warning,
                         title = "Smart suggestions",
                         subtitle = "Helpful ideas that always wait for your approval",
                         checked = state.featureFlags[FeatureId.AUTOMATION] ?: true,
@@ -151,7 +150,7 @@ fun FeaturesScreen(
                     RowDivider()
                     FeatureToggleRow(
                         icon = Icons.Rounded.Memory,
-                        accent = PixelPulseColors.PulseMint,
+                        accent = semantic.positive,
                         title = "Local AI",
                         subtitle = "Private processing on your phone when supported",
                         checked = state.featureFlags[FeatureId.INTELLIGENCE] ?: true,
@@ -160,7 +159,7 @@ fun FeaturesScreen(
                     RowDivider()
                     FeatureActionRow(
                         icon = if (state.cloudConsentState.cloudAiEnabled) Icons.Rounded.CloudQueue else Icons.Rounded.CloudOff,
-                        accent = if (state.cloudConsentState.cloudAiEnabled) PixelPulseColors.PulseAmber else PixelPulseColors.OnAmoledMuted,
+                        accent = if (state.cloudConsentState.cloudAiEnabled) semantic.warning else MaterialTheme.colorScheme.onSurfaceVariant,
                         title = "Optional Gemini AI",
                         subtitle = if (state.cloudConsentState.cloudAiEnabled) {
                             "Enabled • Always asks before sending"
@@ -181,15 +180,13 @@ fun FeaturesScreen(
             }
         }
 
-        // Mini Tools — honestly report not yet built (zero fake buttons)
         item {
             SectionLabel("Mini tools")
             Spacer(modifier = Modifier.height(8.dp))
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                color = PixelPulseColors.SurfaceContainerLow,
-                border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Row(
                     modifier = Modifier
@@ -200,7 +197,7 @@ fun FeaturesScreen(
                     Icon(
                         imageVector = Icons.Rounded.Construction,
                         contentDescription = null,
-                        tint = PixelPulseColors.OnAmoledMuted,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(12.dp))
@@ -208,12 +205,12 @@ fun FeaturesScreen(
                         Text(
                             text = "Coming later",
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = PixelPulseColors.OnAmoled
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = "Calculator, Notes, and QR scanner aren't built in this version yet.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = PixelPulseColors.OnAmoledMuted
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -229,8 +226,8 @@ private fun SectionLabel(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelMedium,
-        color = PixelPulseColors.OnAmoledMuted,
-        modifier = Modifier.padding(horizontal = 4.dp)
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(horizontal = 8.dp)
     )
 }
 
@@ -246,6 +243,7 @@ private fun FeatureToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 64.dp)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -255,20 +253,20 @@ private fun FeatureToggleRow(
             tint = accent,
             modifier = Modifier.size(22.dp)
         )
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                color = PixelPulseColors.OnAmoled
+                color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = PixelPulseColors.OnAmoledMuted
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(12.dp))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
@@ -284,6 +282,7 @@ private fun FeatureActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 64.dp)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -294,23 +293,23 @@ private fun FeatureActionRow(
             tint = accent,
             modifier = Modifier.size(22.dp)
         )
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                color = PixelPulseColors.OnAmoled
+                color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = PixelPulseColors.OnAmoledMuted
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         Icon(
             imageVector = Icons.Rounded.ChevronRight,
             contentDescription = null,
-            tint = PixelPulseColors.OnAmoledMuted,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp)
         )
     }

@@ -37,9 +37,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
 import com.pixelpulse.android.core.appearance.IslandAnimationStyle
-import com.pixelpulse.android.core.theme.PixelPulseColors
 import com.pixelpulse.android.core.theme.PixelPulseTheme
+import com.pixelpulse.android.core.theme.resolveIsDarkTheme
 import com.pixelpulse.android.settings.SettingsScreen
 import com.pixelpulse.android.settings.SettingsUiState
 import com.pixelpulse.android.ui.AboutScreen
@@ -84,15 +86,32 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK)
-        )
+        enableEdgeToEdge()
 
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val isDark = resolveIsDarkTheme(state.appearance.themeMode, isSystemInDarkTheme())
 
-            PixelPulseTheme(dynamicColors = state.appearance.dynamicColors) {
+            DisposableEffect(isDark) {
+                val barStyle = if (isDark) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT
+                    )
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle
+                )
+                onDispose {}
+            }
+
+            PixelPulseTheme(
+                themeMode = state.appearance.themeMode,
+                dynamicColors = state.appearance.dynamicColors
+            ) {
                 val navController = rememberNavController()
                 val snackbarHostState = remember { SnackbarHostState() }
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -113,11 +132,10 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Scaffold(
-                    containerColor = PixelPulseColors.AmoledBlack,
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = {
                         if (showBottomBar) {
-                            NavigationBar(containerColor = PixelPulseColors.SurfaceContainerLowest) {
+                            NavigationBar {
                                 PulseTab.entries.forEach { tab ->
                                     NavigationBarItem(
                                         selected = currentRoute == tab.route,

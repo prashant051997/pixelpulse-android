@@ -1,6 +1,5 @@
 package com.pixelpulse.android.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,11 +32,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pixelpulse.android.PixelPulseUiState
-import com.pixelpulse.android.core.theme.PixelPulseColors
+import com.pixelpulse.android.core.theme.PixelPulseThemeDefaults
 import com.pixelpulse.android.island.OverlayActivationState
 
 /**
- * Clean, accurate permission screen.
+ * Clean, accurate permission screen following Pixel Material 3 guidelines.
  * Switches NEVER display ON when the underlying Android permission is denied.
  */
 @Composable
@@ -47,18 +47,19 @@ fun PermissionsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val semantic = PixelPulseThemeDefaults.semanticColors
     val overlayState = state.overlayState
     val statusColor = when (overlayState.activationState) {
-        OverlayActivationState.ENABLED -> PixelPulseColors.PulseMint
-        OverlayActivationState.NEEDS_PERMISSION -> PixelPulseColors.PulseAmber
-        OverlayActivationState.DISABLED -> PixelPulseColors.OnAmoledMuted
-        OverlayActivationState.NOT_SUPPORTED -> PixelPulseColors.PulseCoral
+        OverlayActivationState.ENABLED -> semantic.positive
+        OverlayActivationState.NEEDS_PERMISSION -> semantic.warning
+        OverlayActivationState.DISABLED -> MaterialTheme.colorScheme.onSurfaceVariant
+        OverlayActivationState.NOT_SUPPORTED -> semantic.critical
     }
 
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
@@ -70,18 +71,17 @@ fun PermissionsScreen(
                 Text(
                     text = "Permissions",
                     style = MaterialTheme.typography.headlineSmall,
-                    color = PixelPulseColors.OnAmoled
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
             Text(
                 text = "PixelPulse only asks for what it needs to work safely.",
                 style = MaterialTheme.typography.bodySmall,
-                color = PixelPulseColors.OnAmoledMuted,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 8.dp)
             )
         }
 
-        // Display over other apps
         item {
             PermissionRowCard(
                 icon = Icons.Rounded.Layers,
@@ -89,34 +89,33 @@ fun PermissionsScreen(
                 title = "Display over other apps",
                 statusLabel = overlayState.activationState.label,
                 statusColor = statusColor,
-                explanation = "Lets PixelPulse draw the floating island above your apps. It always stays below your camera cutout and status bar."
+                explanation = "Lets PixelPulse anchor the floating island around your front camera while leaving notifications and gestures unobstructed."
             ) {
                 Spacer(modifier = Modifier.height(12.dp))
                 if (!overlayState.isSupported) {
                     Text(
                         text = "This device doesn't support floating overlays.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = PixelPulseColors.PulseCoral
+                        color = semantic.critical
                     )
                 } else if (!overlayState.hasPermission) {
                     Button(
                         onClick = onOpenOverlayPermission,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     ) {
                         Text("Allow permission")
                     }
                 } else {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = if (overlayState.masterSwitchEnabled) "Floating island is on" else "Floating island is off",
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = PixelPulseColors.OnAmoled
+                            color = MaterialTheme.colorScheme.onSurface
                         )
-                        // Strictly bound to real permission + active state
                         Switch(
                             checked = overlayState.hasPermission && overlayState.masterSwitchEnabled,
                             onCheckedChange = onToggleOverlayMaster
@@ -126,26 +125,24 @@ fun PermissionsScreen(
             }
         }
 
-        // Notification access (not requested yet)
         item {
             PermissionRowCard(
                 icon = Icons.Rounded.NotificationsOff,
-                iconTint = PixelPulseColors.OnAmoledMuted,
+                iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
                 title = "Notification access",
                 statusLabel = "Not requested",
-                statusColor = PixelPulseColors.OnAmoledMuted,
+                statusColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 explanation = "Needed only in a future update to show live alerts on the island. Your messages stay private on your phone."
             )
         }
 
-        // Accessibility (never used)
         item {
             PermissionRowCard(
                 icon = Icons.Rounded.Lock,
-                iconTint = PixelPulseColors.PulseMint,
+                iconTint = semantic.positive,
                 title = "Accessibility shortcuts",
                 statusLabel = "Never used",
-                statusColor = PixelPulseColors.PulseMint,
+                statusColor = semantic.positive,
                 explanation = "PixelPulse relies solely on standard Android features and never uses accessibility permissions to read your screen."
             )
         }
@@ -167,8 +164,7 @@ private fun PermissionRowCard(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        color = PixelPulseColors.SurfaceContainerLow,
-        border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+        color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -184,7 +180,7 @@ private fun PermissionRowCard(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = PixelPulseColors.OnAmoled,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
                 StatusPill(label = statusLabel, color = statusColor)
@@ -193,7 +189,7 @@ private fun PermissionRowCard(
             Text(
                 text = explanation,
                 style = MaterialTheme.typography.bodySmall,
-                color = PixelPulseColors.OnAmoledMuted
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             footer()
         }

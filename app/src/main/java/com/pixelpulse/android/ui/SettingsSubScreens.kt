@@ -1,6 +1,5 @@
 package com.pixelpulse.android.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -59,7 +58,7 @@ import com.pixelpulse.android.core.registry.FeatureDescriptor
 import com.pixelpulse.android.core.registry.FeatureId
 import com.pixelpulse.android.core.registry.FeatureRegistry
 import com.pixelpulse.android.core.registry.FeatureStatus
-import com.pixelpulse.android.core.theme.PixelPulseColors
+import com.pixelpulse.android.core.theme.PixelPulseThemeDefaults
 import com.pixelpulse.android.intelligence.LocalModelState
 import com.pixelpulse.android.island.PulseIslandPreviewCard
 
@@ -83,21 +82,20 @@ fun PrivacyScreen(
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                 }
-                Text("Privacy", style = MaterialTheme.typography.headlineSmall, color = PixelPulseColors.OnAmoled)
+                Text("Privacy", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
             }
         }
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                color = PixelPulseColors.SurfaceContainerLow,
-                border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         "Built to stay on your phone",
                         style = MaterialTheme.typography.titleMedium,
-                        color = PixelPulseColors.PulseMint
+                        color = PixelPulseThemeDefaults.semanticColors.positive
                     )
                     listOf(
                         "No ads, no analytics trackers, and no hidden data collection.",
@@ -109,7 +107,7 @@ fun PrivacyScreen(
                         Text(
                             text = "• $line",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = PixelPulseColors.OnAmoled
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -144,7 +142,7 @@ fun AiPreferencesScreen(
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                 }
-                Text("AI preferences", style = MaterialTheme.typography.headlineSmall, color = PixelPulseColors.OnAmoled)
+                Text("AI preferences", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
             }
         }
 
@@ -152,8 +150,7 @@ fun AiPreferencesScreen(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                color = PixelPulseColors.SurfaceContainerLow,
-                border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column {
                     Row(
@@ -166,12 +163,12 @@ fun AiPreferencesScreen(
                             Text(
                                 "On-device AI",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                color = PixelPulseColors.OnAmoled
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 "Private processing directly on your phone whenever supported.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = PixelPulseColors.OnAmoledMuted
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
@@ -191,12 +188,12 @@ fun AiPreferencesScreen(
                             Text(
                                 "Optional Gemini cloud AI",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                color = PixelPulseColors.OnAmoled
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 "Off by default. Always shows what would be sent and asks before uploading.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = PixelPulseColors.OnAmoledMuted
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
@@ -217,8 +214,7 @@ fun AiPreferencesScreen(
                     .fillMaxWidth()
                     .clickable(onClick = onOpenAdvanced),
                 shape = RoundedCornerShape(20.dp),
-                color = PixelPulseColors.SurfaceContainerLow,
-                border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Row(
                     modifier = Modifier.padding(16.dp),
@@ -228,15 +224,15 @@ fun AiPreferencesScreen(
                         Text(
                             "Advanced provider settings",
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = PixelPulseColors.OnAmoled
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             "API key, runtime status check, and consent preview",
                             style = MaterialTheme.typography.bodySmall,
-                            color = PixelPulseColors.OnAmoledMuted
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = PixelPulseColors.OnAmoledMuted)
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -245,7 +241,6 @@ fun AiPreferencesScreen(
     if (showEnableCloudDialog) {
         AlertDialog(
             onDismissRequest = { showEnableCloudDialog = false },
-            containerColor = PixelPulseColors.SurfaceContainer,
             title = { Text("Turn on optional Gemini cloud AI?") },
             text = {
                 Text(
@@ -289,15 +284,14 @@ fun AboutScreen(
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                 }
-                Text("About PixelPulse", style = MaterialTheme.typography.headlineSmall, color = PixelPulseColors.OnAmoled)
+                Text("About PixelPulse", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
             }
         }
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                color = PixelPulseColors.SurfaceContainerLow,
-                border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -315,18 +309,18 @@ fun AboutScreen(
                             modifier = Modifier.size(56.dp)
                         )
                         Column {
-                            Text("PixelPulse 2.0", style = MaterialTheme.typography.titleMedium, color = PixelPulseColors.OnAmoled)
+                            Text("PixelPulse 2.0", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                             Text(
                                 "Version ${BuildConfig.VERSION_NAME}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = PixelPulseColors.OnAmoledMuted
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-                    Text("A privacy-first floating island and smart assistant designed for Google Pixel.", style = MaterialTheme.typography.bodyMedium, color = PixelPulseColors.OnAmoledMuted)
+                    Text("A privacy-first floating island and smart assistant designed for Google Pixel.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text("Built with Kotlin, Jetpack Compose, and Material 3.", style = MaterialTheme.typography.bodySmall, color = PixelPulseColors.OnAmoledMuted)
-                    Text("No ads • No trackers • Local-first by design", style = MaterialTheme.typography.labelSmall, color = PixelPulseColors.PulseMint)
+                    Text("Built with Kotlin, Jetpack Compose, and Material 3.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("No ads • No trackers • Local-first by design", style = MaterialTheme.typography.labelSmall, color = PixelPulseThemeDefaults.semanticColors.positive)
                 }
             }
         }
@@ -362,31 +356,30 @@ fun AdvancedSettingsScreen(
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                 }
-                Text("Advanced", style = MaterialTheme.typography.headlineSmall, color = PixelPulseColors.OnAmoled)
+                Text("Advanced", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
             }
         }
 
         // Technical AI provider info
         item {
             val statusColor = when (state.localAiStatus.state) {
-                LocalModelState.AVAILABLE -> PixelPulseColors.PulseMint
-                LocalModelState.DOWNLOADABLE, LocalModelState.DOWNLOADING -> PixelPulseColors.PulseAmber
-                else -> PixelPulseColors.OnAmoledMuted
+                LocalModelState.AVAILABLE -> PixelPulseThemeDefaults.semanticColors.positive
+                LocalModelState.DOWNLOADABLE, LocalModelState.DOWNLOADING -> PixelPulseThemeDefaults.semanticColors.warning
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
             }
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                color = PixelPulseColors.SurfaceContainerLow,
-                border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Rounded.Memory, contentDescription = null, tint = statusColor)
-                        Text("On-device AI runtime", style = MaterialTheme.typography.titleMedium, color = PixelPulseColors.OnAmoled)
+                        Text("On-device AI runtime", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     }
                     Text(state.localAiStatus.state.displayName, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = statusColor)
-                    Text(state.localAiStatus.detail, style = MaterialTheme.typography.bodySmall, color = PixelPulseColors.OnAmoledMuted)
-                    Text("Provider: ${state.localAiStatus.apiName}", style = MaterialTheme.typography.labelSmall, color = PixelPulseColors.OnAmoledMuted)
+                    Text(state.localAiStatus.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Provider: ${state.localAiStatus.apiName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedButton(
                         onClick = onCheckLocalAi,
                         enabled = !state.isCheckingLocalAi,
@@ -403,18 +396,17 @@ fun AdvancedSettingsScreen(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                color = PixelPulseColors.SurfaceContainerLow,
-                border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Rounded.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Optional Gemini API key", style = MaterialTheme.typography.titleMedium, color = PixelPulseColors.OnAmoled)
+                        Text("Optional Gemini API key", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     }
                     Text(
                         if (state.hasStoredApiKey) "Encrypted in Android Keystore (AES-256-GCM)." else "No key stored. Never logged or committed.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = PixelPulseColors.OnAmoledMuted
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { showApiKeyDialog = true }, modifier = Modifier.weight(1f)) {
@@ -424,7 +416,7 @@ fun AdvancedSettingsScreen(
                             OutlinedButton(
                                 onClick = onClearApiKey,
                                 modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PixelPulseColors.PulseCoral)
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PixelPulseThemeDefaults.semanticColors.critical)
                             ) {
                                 Text("Clear key")
                             }
@@ -433,7 +425,7 @@ fun AdvancedSettingsScreen(
                     OutlinedButton(onClick = onTriggerConsentPreviewDemo, modifier = Modifier.fillMaxWidth()) {
                         Text("Preview cloud consent gate")
                     }
-                    Text(state.cloudConsentState.lastDecisionSummary, style = MaterialTheme.typography.labelSmall, color = PixelPulseColors.OnAmoledMuted)
+                    Text(state.cloudConsentState.lastDecisionSummary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -445,20 +437,19 @@ fun AdvancedSettingsScreen(
                     .fillMaxWidth()
                     .clickable(onClick = onOpenDeveloperTools),
                 shape = RoundedCornerShape(24.dp),
-                color = PixelPulseColors.SurfaceContainerLow,
-                border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Row(
                     modifier = Modifier.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Code, contentDescription = null, tint = PixelPulseColors.OnAmoledMuted)
+                    Icon(Icons.Rounded.Code, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Developer tools", style = MaterialTheme.typography.titleMedium, color = PixelPulseColors.OnAmoled)
-                        Text("Test Lab, simulated events, execution logs, and module flags", style = MaterialTheme.typography.bodySmall, color = PixelPulseColors.OnAmoledMuted)
+                        Text("Developer tools", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                        Text("Test Lab, simulated events, execution logs, and module flags", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = PixelPulseColors.OnAmoledMuted)
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -470,14 +461,13 @@ fun AdvancedSettingsScreen(
         var keyInput by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showApiKeyDialog = false },
-            containerColor = PixelPulseColors.SurfaceContainer,
             title = { Text("Store Gemini API key") },
             text = {
                 Column {
                     Text(
                         "Encrypted locally with Android Keystore (AES-256-GCM). Never logged or backed up.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = PixelPulseColors.OnAmoledMuted
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
@@ -544,7 +534,7 @@ fun DeveloperToolsScreen(
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                 }
-                Text("Developer tools", style = MaterialTheme.typography.headlineSmall, color = PixelPulseColors.OnAmoled, modifier = Modifier.weight(1f))
+                Text("Developer tools", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
                 TextButton(onClick = onClearAllEvents) { Text("Clear") }
             }
         }
@@ -554,8 +544,7 @@ fun DeveloperToolsScreen(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                color = PixelPulseColors.SurfaceContainerLow,
-                border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -566,7 +555,7 @@ fun DeveloperToolsScreen(
                         Text(
                             "Camera alignment diagnostics",
                             style = MaterialTheme.typography.titleMedium,
-                            color = PixelPulseColors.PulseCyan
+                            color = PixelPulseThemeDefaults.semanticColors.info
                         )
                         TextButton(onClick = onRefreshCameraDiagnostics) {
                             Text("Refresh")
@@ -575,15 +564,14 @@ fun DeveloperToolsScreen(
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
-                        color = PixelPulseColors.AmoledBlack,
-                        border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest
                     ) {
                         Text(
                             text = diagnosticsText,
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
                             ),
-                            color = PixelPulseColors.OnAmoled,
+                            color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(10.dp)
                         )
                     }
@@ -611,7 +599,7 @@ fun DeveloperToolsScreen(
 
         // Test Lab simulations
         item {
-            Text("Simulate events (Test Lab)", style = MaterialTheme.typography.titleMedium, color = PixelPulseColors.OnAmoled)
+            Text("Simulate events (Test Lab)", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Spacer(modifier = Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DevSimButton("Charge 22%", Icons.Rounded.BatteryChargingFull, { onSimulateCharging(22, true) }, Modifier.weight(1f))
@@ -626,7 +614,7 @@ fun DeveloperToolsScreen(
 
         // Proposals & execution log
         item {
-            Text("Automation proposals (${state.automationState.pendingProposals.size})", style = MaterialTheme.typography.titleMedium, color = PixelPulseColors.OnAmoled)
+            Text("Automation proposals (${state.automationState.pendingProposals.size})", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
         }
         items(state.automationState.pendingProposals, key = { it.proposalId }) { proposal ->
             DevProposalCard(
@@ -638,26 +626,25 @@ fun DeveloperToolsScreen(
 
         if (state.automationState.executionHistory.isNotEmpty()) {
             item {
-                Text("Execution logs", style = MaterialTheme.typography.titleMedium, color = PixelPulseColors.OnAmoled)
+                Text("Execution logs", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             }
             items(state.automationState.executionHistory.take(10)) { record ->
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    color = PixelPulseColors.SurfaceContainerLow,
-                    border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text(
                             "${record.actionLabel} • ${record.status.name}",
                             style = MaterialTheme.typography.labelMedium,
                             color = when (record.status) {
-                                ProposalStatus.APPROVED_EXECUTED -> PixelPulseColors.PulseMint
-                                ProposalStatus.DISMISSED -> PixelPulseColors.OnAmoledMuted
-                                else -> PixelPulseColors.PulseAmber
+                                ProposalStatus.APPROVED_EXECUTED -> PixelPulseThemeDefaults.semanticColors.positive
+                                ProposalStatus.DISMISSED -> MaterialTheme.colorScheme.onSurfaceVariant
+                                else -> PixelPulseThemeDefaults.semanticColors.warning
                             }
                         )
-                        Text(record.message, style = MaterialTheme.typography.bodySmall, color = PixelPulseColors.OnAmoledMuted)
+                        Text(record.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -666,7 +653,7 @@ fun DeveloperToolsScreen(
         // Internal FeatureRegistry
         item {
             Spacer(modifier = Modifier.height(4.dp))
-            Text("Module & feature registry (${FeatureRegistry.features.size})", style = MaterialTheme.typography.titleMedium, color = PixelPulseColors.OnAmoled)
+            Text("Module & feature registry (${FeatureRegistry.features.size})", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
         }
         items(FeatureRegistry.features, key = { it.id.key }) { descriptor ->
             DevFlagRow(
@@ -691,8 +678,7 @@ private fun DevSimButton(
         onClick = onClick,
         modifier = modifier,
         shape = RoundedCornerShape(16.dp),
-        color = PixelPulseColors.SurfaceContainerLow,
-        border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+        color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -700,7 +686,7 @@ private fun DevSimButton(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Text(label, style = MaterialTheme.typography.labelMedium, color = PixelPulseColors.OnAmoled)
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
         }
     }
 }
@@ -714,14 +700,13 @@ private fun DevProposalCard(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
-        color = PixelPulseColors.SurfaceContainerLow,
-        border = BorderStroke(1.dp, PixelPulseColors.PulseAmber.copy(alpha = 0.45f))
+        color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(proposal.proposedAction.label, style = MaterialTheme.typography.titleMedium, color = PixelPulseColors.OnAmoled)
-            Text("Why: ${proposal.rationale}", style = MaterialTheme.typography.bodySmall, color = PixelPulseColors.OnAmoledMuted)
-            Text("Affected: ${proposal.proposedAction.affectedAppOrData}", style = MaterialTheme.typography.labelSmall, color = PixelPulseColors.PulseCyan)
-            Text("API: ${proposal.proposedAction.publicApiContract}", style = MaterialTheme.typography.labelSmall, color = PixelPulseColors.OnAmoledMuted)
+            Text(proposal.proposedAction.label, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text("Why: ${proposal.rationale}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Affected: ${proposal.proposedAction.affectedAppOrData}", style = MaterialTheme.typography.labelSmall, color = PixelPulseThemeDefaults.semanticColors.info)
+            Text("API: ${proposal.proposedAction.publicApiContract}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(modifier = Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onApprove, modifier = Modifier.weight(1f)) { Text("Approve") }
@@ -738,15 +723,14 @@ private fun DevFlagRow(
     onToggle: (Boolean) -> Unit
 ) {
     val badgeColor = when (descriptor.status) {
-        FeatureStatus.ACTIVE -> PixelPulseColors.PulseMint
+        FeatureStatus.ACTIVE -> PixelPulseThemeDefaults.semanticColors.positive
         FeatureStatus.SIMULATED -> MaterialTheme.colorScheme.primary
-        FeatureStatus.DEFERRED -> PixelPulseColors.OnAmoledMuted
+        FeatureStatus.DEFERRED -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = PixelPulseColors.SurfaceContainerLow,
-        border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+        color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
@@ -755,7 +739,7 @@ private fun DevFlagRow(
                     style = MaterialTheme.typography.labelMedium,
                     color = badgeColor
                 )
-                Text(descriptor.description, style = MaterialTheme.typography.bodySmall, color = PixelPulseColors.OnAmoledMuted)
+                Text(descriptor.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(modifier = Modifier.width(8.dp))
             Switch(checked = enabled, enabled = descriptor.userToggleable, onCheckedChange = onToggle)

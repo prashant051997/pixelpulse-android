@@ -1,6 +1,5 @@
 package com.pixelpulse.android.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,7 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.pixelpulse.android.core.theme.PixelPulseColors
+import com.pixelpulse.android.core.theme.PixelPulseThemeDefaults
 import com.pixelpulse.android.intelligence.CloudPayloadPreview
 
 @Composable
@@ -34,40 +33,34 @@ fun CloudConsentPreviewDialog(
     onApprove: (sensitiveConfirmed: Boolean) -> Unit,
     onDeny: () -> Unit
 ) {
+    val semantic = PixelPulseThemeDefaults.semanticColors
     var sensitiveConfirmed by remember(preview.previewId) { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDeny,
-        containerColor = PixelPulseColors.SurfaceContainer,
-        title = {
-            Text(
-                text = "Cloud AI Consent Preview",
-                color = PixelPulseColors.OnAmoled
-            )
-        },
+        title = { Text(text = "Cloud AI consent preview") },
         text = {
             Column {
                 Text(
                     text = "Destination: ${preview.destinationHost}",
                     style = MaterialTheme.typography.labelMedium,
-                    color = PixelPulseColors.PixelBlue
+                    color = MaterialTheme.colorScheme.primary
                 )
                 Text(
                     text = "Payload: ${preview.payloadBytes} bytes • SHA-256: ${preview.payloadSha256.take(12)}…",
                     style = MaterialTheme.typography.labelSmall,
-                    color = PixelPulseColors.OnAmoledMuted
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    color = PixelPulseColors.AmoledBlack,
-                    border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest
                 ) {
                     Text(
                         text = preview.payloadText,
                         style = MaterialTheme.typography.bodySmall,
-                        color = PixelPulseColors.OnAmoled,
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.padding(12.dp)
                     )
                 }
@@ -76,9 +69,9 @@ fun CloudConsentPreviewDialog(
                     text = "Detected categories: ${preview.detectedCategories.joinToString { it.label }}",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = if (preview.requiresExplicitSensitiveConsent) {
-                        PixelPulseColors.PulseAmber
+                        semantic.warning
                     } else {
-                        PixelPulseColors.PulseMint
+                        semantic.positive
                     }
                 )
                 if (preview.requiresExplicitSensitiveConsent) {
@@ -91,7 +84,7 @@ fun CloudConsentPreviewDialog(
                         Text(
                             text = "I understand this contains restricted data and approve this single operation only.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = PixelPulseColors.OnAmoled
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -100,7 +93,7 @@ fun CloudConsentPreviewDialog(
                     Text(
                         text = "Cloud AI is currently disabled in Settings. Approval is blocked until you enable it explicitly.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = PixelPulseColors.PulseCoral
+                        color = semantic.critical
                     )
                 }
             }
@@ -110,12 +103,12 @@ fun CloudConsentPreviewDialog(
                 onClick = { onApprove(sensitiveConfirmed) },
                 enabled = cloudAiEnabled && (!preview.requiresExplicitSensitiveConsent || sensitiveConfirmed)
             ) {
-                Text("Approve Once")
+                Text("Approve once")
             }
         },
         dismissButton = {
             TextButton(onClick = onDeny) {
-                Text("Deny & Keep Local")
+                Text("Keep local")
             }
         }
     )

@@ -1,6 +1,5 @@
 package com.pixelpulse.android.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,7 +39,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.pixelpulse.android.PixelPulseUiState
 import com.pixelpulse.android.core.events.PulseEvent
-import com.pixelpulse.android.core.theme.PixelPulseColors
 import com.pixelpulse.android.island.PulseIslandPreviewCard
 
 enum class IslandPreviewPreset(val label: String, val icon: ImageVector) {
@@ -115,7 +114,7 @@ fun IslandStudioScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
@@ -123,17 +122,18 @@ fun IslandStudioScreen(
             Text(
                 text = "Island",
                 style = MaterialTheme.typography.displaySmall,
-                color = PixelPulseColors.OnAmoled
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 4.dp)
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "Preview how your floating island looks in everyday moments.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = PixelPulseColors.OnAmoledMuted
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
             )
         }
 
-        // Clearly labeled simulated stage
         item {
             PulseIslandPreviewCard(
                 activeEvent = previewEvent,
@@ -150,19 +150,17 @@ fun IslandStudioScreen(
             )
         }
 
-        // State selector chips
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                color = PixelPulseColors.SurfaceContainerLow,
-                border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
                         text = "Try a state",
                         style = MaterialTheme.typography.titleMedium,
-                        color = PixelPulseColors.OnAmoled
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     FlowRow(
@@ -191,7 +189,6 @@ fun IslandStudioScreen(
             }
         }
 
-        // Friendly note + Appearance shortcut
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -199,7 +196,7 @@ fun IslandStudioScreen(
             ) {
                 OutlinedButton(
                     onClick = onOpenAppearance,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Palette,

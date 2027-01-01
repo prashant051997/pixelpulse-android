@@ -1,6 +1,5 @@
 package com.pixelpulse.android.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -40,8 +40,8 @@ import com.pixelpulse.android.core.appearance.AppearancePreferences
 import com.pixelpulse.android.core.appearance.IslandAnimationStyle
 import com.pixelpulse.android.core.appearance.IslandSize
 import com.pixelpulse.android.core.appearance.IslandSurfaceStyle
+import com.pixelpulse.android.core.appearance.ThemeMode
 import com.pixelpulse.android.core.events.PulseEvent
-import com.pixelpulse.android.core.theme.PixelPulseColors
 import com.pixelpulse.android.island.PulseIslandPreviewCard
 import kotlin.math.roundToInt
 
@@ -72,7 +72,7 @@ fun AppearanceScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
@@ -87,7 +87,7 @@ fun AppearanceScreen(
                 Text(
                     text = "Appearance",
                     style = MaterialTheme.typography.headlineSmall,
-                    color = PixelPulseColors.OnAmoled,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = onResetAppearance) {
@@ -96,7 +96,6 @@ fun AppearanceScreen(
             }
         }
 
-        // Live preview
         item {
             PulseIslandPreviewCard(
                 activeEvent = sampleMusic,
@@ -110,7 +109,23 @@ fun AppearanceScreen(
             )
         }
 
-        // Island size
+        item {
+            OptionCard(title = "Theme") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ThemeMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = appearance.themeMode == mode,
+                            onClick = {
+                                if (appearance.hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onUpdateAppearance { it.copy(themeMode = mode) }
+                            },
+                            label = { Text(mode.label) }
+                        )
+                    }
+                }
+            }
+        }
+
         item {
             OptionCard(title = "Island size") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -128,7 +143,6 @@ fun AppearanceScreen(
             }
         }
 
-        // Animation style
         item {
             OptionCard(title = "Animation style") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -147,12 +161,11 @@ fun AppearanceScreen(
                 Text(
                     text = appearance.animationStyle.description,
                     style = MaterialTheme.typography.bodySmall,
-                    color = PixelPulseColors.OnAmoledMuted
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
-        // Surface appearance
         item {
             OptionCard(title = "Surface style") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -171,18 +184,17 @@ fun AppearanceScreen(
                 Text(
                     text = appearance.surfaceStyle.description,
                     style = MaterialTheme.typography.bodySmall,
-                    color = PixelPulseColors.OnAmoledMuted
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
-        // Position & spacing
         item {
             OptionCard(title = "Position and spacing") {
                 Text(
                     text = "Idle camera ring margin: ${appearance.idleMarginDp.roundToInt()} dp",
                     style = MaterialTheme.typography.bodySmall,
-                    color = PixelPulseColors.OnAmoledMuted
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Slider(
                     value = appearance.idleMarginDp,
@@ -195,7 +207,7 @@ fun AppearanceScreen(
                 Text(
                     text = "Distance below your camera cutout: +${appearance.extraTopSpacingDp.roundToInt()} dp",
                     style = MaterialTheme.typography.bodySmall,
-                    color = PixelPulseColors.OnAmoledMuted
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Slider(
                     value = appearance.extraTopSpacingDp,
@@ -207,36 +219,35 @@ fun AppearanceScreen(
                 Text(
                     text = "Always stays anchored to your camera cutout and safe indicators.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = PixelPulseColors.OnAmoledMuted
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
-        // Dynamic colors & haptics toggles
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                color = PixelPulseColors.SurfaceContainerLow,
-                border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 64.dp)
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Dynamic colors",
+                                text = "Dynamic color",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                color = PixelPulseColors.OnAmoled
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Match your Pixel wallpaper accents on Android 12+",
+                                text = "Match your Pixel wallpaper palette on Android 12+",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = PixelPulseColors.OnAmoledMuted
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
@@ -251,6 +262,7 @@ fun AppearanceScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 64.dp)
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -258,12 +270,12 @@ fun AppearanceScreen(
                             Text(
                                 text = "Haptics",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                color = PixelPulseColors.OnAmoled
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = "Subtle vibration when tapping the island",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = PixelPulseColors.OnAmoledMuted
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
@@ -290,14 +302,13 @@ private fun OptionCard(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        color = PixelPulseColors.SurfaceContainerLow,
-        border = BorderStroke(1.dp, PixelPulseColors.Hairline)
+        color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = PixelPulseColors.OnAmoled
+                color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(10.dp))
             content()

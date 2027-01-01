@@ -23,7 +23,14 @@ enum class IslandSurfaceStyle(val label: String, val description: String) {
     SUBTLE_BORDER("Outlined", "Thin accent rim")
 }
 
+enum class ThemeMode(val label: String) {
+    SYSTEM("Match phone"),
+    LIGHT("Light"),
+    DARK("Dark")
+}
+
 data class AppearancePreferences(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val islandSize: IslandSize = IslandSize.STANDARD,
     val animationStyle: IslandAnimationStyle = IslandAnimationStyle.GENTLE,
     val surfaceStyle: IslandSurfaceStyle = IslandSurfaceStyle.PURE_BLACK,
