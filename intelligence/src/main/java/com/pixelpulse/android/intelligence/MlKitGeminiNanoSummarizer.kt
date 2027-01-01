@@ -278,17 +278,18 @@ class MlKitGeminiNanoSummarizer(
         )
 
         GenAiException.ErrorCode.BUSY,
-        GenAiException.ErrorCode.PER_APP_BATTERY_USE_QUOTA_EXCEEDED,
-        GenAiException.ErrorCode.BACKGROUND_USE_BLOCKED,
-        GenAiException.ErrorCode.CANCELLED -> NanoCapabilityStatus(
+        GenAiException.ErrorCode.CANCELLED,
+        GenAiException.ErrorCode.REQUEST_PROCESSING_ERROR,
+        GenAiException.ErrorCode.RESPONSE_PROCESSING_ERROR,
+        GenAiException.ErrorCode.RESPONSE_GENERATION_ERROR -> NanoCapabilityStatus(
             state = NanoCapabilityState.TEMPORARILY_UNAVAILABLE,
-            detail = "On-device AI is busy or paused for battery/background limits. Try again shortly."
+            detail = "On-device AI is busy or couldn't finish this summary. Try again shortly."
         )
 
         GenAiException.ErrorCode.AICORE_INCOMPATIBLE,
         GenAiException.ErrorCode.NEEDS_SYSTEM_UPDATE,
         GenAiException.ErrorCode.NOT_AVAILABLE,
-        GenAiException.ErrorCode.NOT_SUPPORTED -> NanoCapabilityStatus(
+        ERROR_CODE_FEATURE_NOT_FOUND -> NanoCapabilityStatus(
             state = NanoCapabilityState.UNSUPPORTED,
             detail = "On-device Gemini Nano summarization isn't available on this device/runtime."
         )
@@ -296,6 +297,11 @@ class MlKitGeminiNanoSummarizer(
         GenAiException.ErrorCode.REQUEST_TOO_LARGE -> NanoCapabilityStatus(
             state = NanoCapabilityState.READY,
             detail = "This conversation is too long to summarize in one pass."
+        )
+
+        GenAiException.ErrorCode.REQUEST_TOO_SMALL -> NanoCapabilityStatus(
+            state = NanoCapabilityState.READY,
+            detail = "This conversation is too short to need a summary."
         )
 
         else -> NanoCapabilityStatus(
@@ -306,5 +312,7 @@ class MlKitGeminiNanoSummarizer(
 
     private companion object {
         const val TAG = "MlKitNanoSummarizer"
+        // AICore FEATURE_NOT_FOUND (e.g., unsupported device configuration or unlocked bootloader).
+        const val ERROR_CODE_FEATURE_NOT_FOUND = 606
     }
 }
