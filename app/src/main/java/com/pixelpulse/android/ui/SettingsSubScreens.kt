@@ -47,7 +47,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import android.widget.ImageView
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.viewinterop.AndroidView
+import com.pixelpulse.android.BuildConfig
 import com.pixelpulse.android.PixelPulseUiState
+import com.pixelpulse.android.R
 import com.pixelpulse.android.core.automation.AutomationProposal
 import com.pixelpulse.android.core.automation.ProposalStatus
 import com.pixelpulse.android.core.registry.FeatureDescriptor
@@ -294,10 +299,32 @@ fun AboutScreen(
                 color = PixelPulseColors.SurfaceContainerLow,
                 border = BorderStroke(1.dp, PixelPulseColors.Hairline)
             ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("PixelPulse 2.0", style = MaterialTheme.typography.titleMedium, color = PixelPulseColors.OnAmoled)
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        AndroidView(
+                            factory = { ctx ->
+                                ImageView(ctx).apply {
+                                    setImageResource(R.mipmap.ic_launcher_round)
+                                    contentDescription = "PixelPulse app icon"
+                                    scaleType = ImageView.ScaleType.FIT_CENTER
+                                }
+                            },
+                            modifier = Modifier.size(56.dp)
+                        )
+                        Column {
+                            Text("PixelPulse 2.0", style = MaterialTheme.typography.titleMedium, color = PixelPulseColors.OnAmoled)
+                            Text(
+                                "Version ${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PixelPulseColors.OnAmoledMuted
+                            )
+                        }
+                    }
                     Text("A privacy-first floating island and smart assistant designed for Google Pixel.", style = MaterialTheme.typography.bodyMedium, color = PixelPulseColors.OnAmoledMuted)
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text("Built with Kotlin, Jetpack Compose, and Material 3.", style = MaterialTheme.typography.bodySmall, color = PixelPulseColors.OnAmoledMuted)
                     Text("No ads • No trackers • Local-first by design", style = MaterialTheme.typography.labelSmall, color = PixelPulseColors.PulseMint)
                 }
