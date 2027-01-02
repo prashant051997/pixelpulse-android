@@ -365,6 +365,8 @@ class MainActivity : ComponentActivity() {
                                 onRefreshCameraDiagnostics = viewModel::refreshCameraDiagnostics,
                                 onCopyNotificationDiagnostics = { viewModel.copyNotificationLaunchDiagnostics() },
                                 onCopyTapDiagnostics = { viewModel.copyIslandTapDiagnostics() },
+                                onCopyMediaDiagnostics = { viewModel.copyMediaDiagnostics() },
+                                onCopyGeminiDiagnostics = { viewModel.copyGeminiDiagnostics() },
                                 onBack = { navController.popBackStack() }
                             )
                         }

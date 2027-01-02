@@ -6,6 +6,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
+import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
@@ -18,6 +19,7 @@ import com.pixelpulse.android.core.logging.PrivacyLogger
 import com.pixelpulse.android.core.media.MediaActionFlags
 import com.pixelpulse.android.core.media.MediaControlAction
 import com.pixelpulse.android.core.media.MediaPlaybackSnapshot
+import com.pixelpulse.android.core.media.MediaSessionDiagnostics
 import com.pixelpulse.android.core.media.MediaSessionSelector
 import com.pixelpulse.android.core.notifications.OpenNotificationResult
 import java.util.concurrent.atomic.AtomicLong
@@ -26,26 +28,32 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * Public Android `MediaSessionManager` monitor (supports YouTube, YouTube Music, Spotify, etc.).
  *
  * Uses ONLY documented public APIs backed by the user's explicit Notification Access grant:
- * - ZERO Accessibility Service scraping, ZERO hidden APIs, ZERO screen scraping.
- * - Extracts thumbnail/album artwork bitmaps directly from `MediaMetadata` (downscaled safely).
- * - Exposes transport controls strictly when advertised in `PlaybackState.actions`.
- * - Stops listening cleanly on disconnect/destroy with zero foreground service or wake lock.
+ * - Keyed by `MediaSession.Token` so refreshed `MediaController` wrappers replace stale ones.
+ * - Automatically reconnects when a session is destroyed or control dispatch finds a stale handle.
+ * - Evaluates live `PlaybackState.actions` right at click time — never simulates playback success.
+ * - Exposes privacy-safe [mediaDiagnostics] (zero song titles, artists, or channel names).
  */
 class ActiveMediaSessionMonitor(
     private val context: Context,
     private val eventRouter: EventRouter
 ) {
+    private data class TrackedSession(
+        val controller: MediaController,
+        val callback: MediaController.Callback
+    )
+
     private val mediaSessionManager =
         context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
     private val mainHandler = Handler(Looper.getMainLooper())
     private val listenerComponent = ComponentName(context, PulseNotificationListenerService::class.java)
 
-    private val trackedControllers = mutableMapOf<MediaController, MediaController.Callback>()
+    private val trackedSessions = LinkedHashMap<MediaSession.Token, TrackedSession>()
     private var activeController: MediaController? = null
     private var started = false
     private val artworkVersionSeq = AtomicLong(0L)
@@ -57,6 +65,9 @@ class ActiveMediaSessionMonitor(
     private val _activeArtwork = MutableStateFlow<Bitmap?>(null)
     val activeArtwork: StateFlow<Bitmap?> = _activeArtwork.asStateFlow()
 
+    private val _mediaDiagnostics = MutableStateFlow(MediaSessionDiagnostics())
+    val mediaDiagnostics: StateFlow<MediaSessionDiagnostics> = _mediaDiagnostics.asStateFlow()
+
     private val sessionsChangedListener = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
         syncControllers(controllers.orEmpty())
     }
@@ -64,12 +75,26 @@ class ActiveMediaSessionMonitor(
     fun startIfPermitted() {
         if (!NotificationAccessHelper.isGranted(context)) {
             stop()
+            _mediaDiagnostics.update {
+                it.copy(
+                    controllerConnected = false,
+                    lastDispatchResult = "PERMISSION_DENIED",
+                    lastFailureReason = "NOTIFICATION_ACCESS_NOT_GRANTED"
+                )
+            }
             return
         }
-        val manager = mediaSessionManager ?: return
+        val manager = mediaSessionManager ?: run {
+            _mediaDiagnostics.update {
+                it.copy(
+                    controllerConnected = false,
+                    lastFailureReason = "MEDIA_SESSION_SERVICE_UNAVAILABLE"
+                )
+            }
+            return
+        }
         if (started) {
-            runCatching { manager.getActiveSessions(listenerComponent) }
-                .onSuccess { syncControllers(it) }
+            reconnectSessions(manager)
             return
         }
         runCatching {
@@ -78,8 +103,21 @@ class ActiveMediaSessionMonitor(
             syncControllers(manager.getActiveSessions(listenerComponent))
         }.onFailure { err ->
             PrivacyLogger.w(TAG, "Unable to attach MediaSession listener: ${err.javaClass.simpleName}")
+            _mediaDiagnostics.update {
+                it.copy(
+                    controllerConnected = false,
+                    lastFailureReason = "ATTACH_FAILED:${err.javaClass.simpleName}"
+                )
+            }
             stop()
         }
+    }
+
+    fun refreshDiagnostics() {
+        if (NotificationAccessHelper.isGranted(context)) {
+            mediaSessionManager?.let(::reconnectSessions)
+        }
+        publishBestSession()
     }
 
     fun stop() {
@@ -93,23 +131,72 @@ class ActiveMediaSessionMonitor(
         lastArtworkSignature = null
         _activeArtwork.value = null
         _activeSession.value = null
+        _mediaDiagnostics.update {
+            it.copy(
+                selectedPackage = null,
+                selectedAppName = null,
+                controllerConnected = false,
+                activeSessionCount = 0,
+                playbackStateCode = 0,
+                playbackStateLabel = "NONE",
+                supportedActions = emptyList()
+            )
+        }
         eventRouter.dismiss(LIVE_MEDIA_EVENT_ID)
     }
 
     fun sendControl(action: MediaControlAction): Boolean {
-        val controller = activeController ?: return false
-        val snapshot = _activeSession.value ?: return false
-        if (!MediaActionFlags.isActionAllowed(snapshot, action)) return false
+        // Attempt a live reconnect if the cached controller was cleared or disconnected.
+        if (activeController == null && NotificationAccessHelper.isGranted(context)) {
+            mediaSessionManager?.let(::reconnectSessions)
+        }
+        val controller = activeController
+        if (controller == null) {
+            recordControlAttempt(action, "FAILED", "NO_ACTIVE_CONTROLLER")
+            return false
+        }
+        val liveState = controller.playbackState
+        if (liveState == null) {
+            recordControlAttempt(action, "FAILED", "PLAYBACK_STATE_NULL")
+            return false
+        }
+        val stateCode = liveState.state
+        val actionsBitmask = liveState.actions
+        val liveAllowed = MediaActionFlags.isActionAllowedLive(actionsBitmask, stateCode, action)
+        if (!liveAllowed) {
+            val caps = MediaActionFlags.capabilitiesFrom(
+                actionsBitmask,
+                MediaActionFlags.isActivePlaybackState(stateCode)
+            )
+            _mediaDiagnostics.update {
+                it.copy(
+                    playbackStateCode = stateCode,
+                    playbackStateLabel = MediaActionFlags.stateLabel(stateCode),
+                    supportedActions = MediaActionFlags.supportedActionNames(caps),
+                    lastClickedAction = action.name,
+                    lastDispatchResult = "REJECTED_UNSUPPORTED",
+                    lastFailureReason = "ACTION_${action.name}_NOT_ADVERTISED",
+                    timestampMillis = System.currentTimeMillis()
+                )
+            }
+            return false
+        }
+
         val controls = controller.transportControls
-        return runCatching {
+        return try {
             when (action) {
                 MediaControlAction.PLAY -> controls.play()
                 MediaControlAction.PAUSE -> controls.pause()
                 MediaControlAction.NEXT -> controls.skipToNext()
                 MediaControlAction.PREVIOUS -> controls.skipToPrevious()
             }
+            recordControlAttempt(action, "DISPATCHED", null)
             true
-        }.getOrDefault(false)
+        } catch (t: Throwable) {
+            PrivacyLogger.w(TAG, "Media control ${action.name} failed: ${t.javaClass.simpleName}")
+            recordControlAttempt(action, "FAILED", t.javaClass.simpleName)
+            false
+        }
     }
 
     fun openActiveMediaApp(activityContext: Activity? = null): OpenNotificationResult {
@@ -129,10 +216,8 @@ class ActiveMediaSessionMonitor(
                 balMode = balMode
             )
             if (res == OpenNotificationResult.Opened) return res
-            // If sessionActivity was canceled/failed, fall through to package launch intent only if missing/canceled.
             if (res is OpenNotificationResult.LaunchFailed) return res
         }
-        // Fallback only for media apps that do not expose sessionActivity (e.g., some sessions).
         val launchIntent = pkg?.let {
             context.packageManager.getLaunchIntentForPackage(it)
                 ?.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -146,55 +231,92 @@ class ActiveMediaSessionMonitor(
         }
     }
 
+    private fun reconnectSessions(manager: MediaSessionManager) {
+        runCatching { manager.getActiveSessions(listenerComponent) }
+            .onSuccess { syncControllers(it) }
+            .onFailure { err ->
+                PrivacyLogger.w(TAG, "MediaSession reconnect failed: ${err.javaClass.simpleName}")
+                _mediaDiagnostics.update {
+                    it.copy(lastFailureReason = "RECONNECT_FAILED:${err.javaClass.simpleName}")
+                }
+            }
+    }
+
     private fun syncControllers(controllers: List<MediaController>) {
-        val currentTokens = controllers.map { it.sessionToken }.toSet()
-        val stale = trackedControllers.keys.filter { it.sessionToken !in currentTokens }
-        stale.forEach { controller ->
-            trackedControllers.remove(controller)?.let { cb ->
-                runCatching { controller.unregisterCallback(cb) }
+        val incomingTokens = controllers.map { it.sessionToken }.toSet()
+        val staleTokens = trackedSessions.keys.filter { it !in incomingTokens }
+        staleTokens.forEach { token ->
+            trackedSessions.remove(token)?.let { entry ->
+                runCatching { entry.controller.unregisterCallback(entry.callback) }
             }
         }
         controllers.forEach { controller ->
-            if (trackedControllers.keys.none { it.sessionToken == controller.sessionToken }) {
-                val callback = object : MediaController.Callback() {
-                    override fun onPlaybackStateChanged(state: PlaybackState?) {
-                        publishBestSession()
-                    }
+            val token = controller.sessionToken
+            val existing = trackedSessions[token]
+            // Replace if the framework supplied a fresh MediaController wrapper for the same token.
+            if (existing != null && existing.controller === controller) {
+                return@forEach
+            }
+            if (existing != null) {
+                runCatching { existing.controller.unregisterCallback(existing.callback) }
+                trackedSessions.remove(token)
+            }
+            val callback = object : MediaController.Callback() {
+                override fun onPlaybackStateChanged(state: PlaybackState?) {
+                    publishBestSession()
+                }
 
-                    override fun onMetadataChanged(metadata: MediaMetadata?) {
-                        publishBestSession()
-                    }
+                override fun onMetadataChanged(metadata: MediaMetadata?) {
+                    publishBestSession()
+                }
 
-                    override fun onSessionDestroyed() {
-                        trackedControllers.remove(controller)
-                        publishBestSession()
+                override fun onSessionDestroyed() {
+                    trackedSessions.remove(token)?.let { removed ->
+                        runCatching { removed.controller.unregisterCallback(removed.callback) }
+                    }
+                    publishBestSession()
+                    // Re-query active sessions so replacement YouTube sessions reconnect immediately.
+                    if (NotificationAccessHelper.isGranted(context)) {
+                        mediaSessionManager?.let(::reconnectSessions)
                     }
                 }
-                runCatching {
-                    controller.registerCallback(callback, mainHandler)
-                    trackedControllers[controller] = callback
-                }
+            }
+            runCatching {
+                controller.registerCallback(callback, mainHandler)
+                trackedSessions[token] = TrackedSession(controller, callback)
+            }.onFailure { err ->
+                PrivacyLogger.w(TAG, "Unable to register MediaController callback: ${err.javaClass.simpleName}")
             }
         }
         publishBestSession()
     }
 
     private fun publishBestSession() {
-        val pairs = trackedControllers.keys.mapNotNull { controller ->
-            snapshotFrom(controller)?.let { Triple(controller, it.first, it.second) }
+        val entries = trackedSessions.values.mapNotNull { tracked ->
+            snapshotFrom(tracked.controller)?.let { Triple(tracked.controller, it.first, it.second) }
         }
-        val bestSnapshot = MediaSessionSelector.selectBest(pairs.map { it.second })
-        if (bestSnapshot == null) {
+        val bestIndex = MediaSessionSelector.selectBestIndex(entries.map { it.second })
+        if (bestIndex == null) {
             activeController = null
             lastArtworkSignature = null
             _activeArtwork.value = null
             _activeSession.value = null
+            _mediaDiagnostics.update {
+                it.copy(
+                    selectedPackage = null,
+                    selectedAppName = null,
+                    controllerConnected = false,
+                    activeSessionCount = trackedSessions.size,
+                    playbackStateCode = 0,
+                    playbackStateLabel = "NONE",
+                    supportedActions = emptyList(),
+                    timestampMillis = System.currentTimeMillis()
+                )
+            }
             eventRouter.dismiss(LIVE_MEDIA_EVENT_ID)
             return
         }
-        val winner = pairs.firstOrNull { it.second == bestSnapshot } ?: return
-        val controller = winner.first
-        val rawArtwork = winner.third
+        val (controller, bestSnapshot, rawArtwork) = entries[bestIndex]
         val scaledArtwork = rawArtwork?.let(::downscaleArtworkSafely)
         val signature = "${bestSnapshot.packageName}|${bestSnapshot.title}|${bestSnapshot.artist}|${rawArtwork?.generationId ?: 0}"
         val artworkVersion = if (signature != lastArtworkSignature) {
@@ -208,9 +330,28 @@ class ActiveMediaSessionMonitor(
             artworkVersion = artworkVersion
         )
 
+        val liveState = controller.playbackState
+        val stateCode = liveState?.state ?: 0
+        val caps = MediaActionFlags.capabilitiesFrom(
+            liveState?.actions ?: 0L,
+            MediaActionFlags.isActivePlaybackState(stateCode)
+        )
+
         activeController = controller
         _activeArtwork.value = scaledArtwork
         _activeSession.value = finalSnapshot
+        _mediaDiagnostics.update {
+            it.copy(
+                selectedPackage = finalSnapshot.packageName,
+                selectedAppName = finalSnapshot.appName,
+                controllerConnected = true,
+                activeSessionCount = trackedSessions.size,
+                playbackStateCode = stateCode,
+                playbackStateLabel = MediaActionFlags.stateLabel(stateCode),
+                supportedActions = MediaActionFlags.supportedActionNames(caps),
+                timestampMillis = System.currentTimeMillis()
+            )
+        }
         eventRouter.submit(
             PulseEvent.Media(
                 id = LIVE_MEDIA_EVENT_ID,
@@ -235,6 +376,38 @@ class ActiveMediaSessionMonitor(
         )
     }
 
+    private fun recordControlAttempt(
+        action: MediaControlAction,
+        result: String,
+        failureReason: String?
+    ) {
+        val controller = activeController
+        val liveState = controller?.playbackState
+        val stateCode = liveState?.state ?: 0
+        val caps = MediaActionFlags.capabilitiesFrom(
+            liveState?.actions ?: 0L,
+            MediaActionFlags.isActivePlaybackState(stateCode)
+        )
+        _mediaDiagnostics.update {
+            it.copy(
+                selectedPackage = _activeSession.value?.packageName ?: it.selectedPackage,
+                selectedAppName = _activeSession.value?.appName ?: it.selectedAppName,
+                controllerConnected = controller != null,
+                playbackStateCode = stateCode,
+                playbackStateLabel = MediaActionFlags.stateLabel(stateCode),
+                supportedActions = MediaActionFlags.supportedActionNames(caps),
+                lastClickedAction = action.name,
+                lastDispatchResult = result,
+                lastFailureReason = failureReason,
+                timestampMillis = System.currentTimeMillis()
+            )
+        }
+        PrivacyLogger.d(
+            TAG,
+            "media_control action=${action.name} pkg=${_activeSession.value?.packageName ?: "none"} result=$result err=${failureReason ?: "none"}"
+        )
+    }
+
     private fun snapshotFrom(controller: MediaController): Pair<MediaPlaybackSnapshot, Bitmap?>? {
         val pkg = controller.packageName ?: return null
         val playbackState = controller.playbackState ?: return null
@@ -250,7 +423,7 @@ class ActiveMediaSessionMonitor(
             .ifBlank { metadata?.getString(MediaMetadata.METADATA_KEY_AUTHOR).orEmpty() }
         val album = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty()
         val duration = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
-        val isPlaying = stateCode == PlaybackState.STATE_PLAYING
+        val isPlaying = MediaActionFlags.isActivePlaybackState(stateCode)
         val capabilities = MediaActionFlags.capabilitiesFrom(playbackState.actions, isPlaying)
 
         val artwork = extractArtworkBitmap(metadata)
@@ -298,10 +471,10 @@ class ActiveMediaSessionMonitor(
     }.getOrDefault(pkg)
 
     private fun clearControllers() {
-        trackedControllers.forEach { (controller, callback) ->
-            runCatching { controller.unregisterCallback(callback) }
+        trackedSessions.values.forEach { entry ->
+            runCatching { entry.controller.unregisterCallback(entry.callback) }
         }
-        trackedControllers.clear()
+        trackedSessions.clear()
     }
 
     companion object {

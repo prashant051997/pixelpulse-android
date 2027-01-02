@@ -8,13 +8,15 @@ import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.text.TextUtils
 import android.util.TypedValue
-import android.view.GestureDetector
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
@@ -345,28 +347,47 @@ class OverlayController(
     }
 
     /**
-     * Records a privacy-safe tap event for debugging overlay interactions without logging any
+     * Records a privacy-safe stage-by-stage tap diagnostic event without logging any
      * notification text, sender names, song titles, or personal content.
      */
     internal fun recordTapDiagnostic(
         targetResolved: String,
         actionDispatched: String,
         actionResult: String,
-        failureReason: String? = null
+        failureReason: String? = null,
+        touchEventStage: String = "TAP",
+        actionDownReceived: Boolean = true,
+        actionUpReceived: Boolean = true,
+        tapRecognized: Boolean = true,
+        callbackInvoked: Boolean = actionResult == "DISPATCHED" || actionResult == "COMPLETED",
+        stateUpdated: Boolean = false,
+        windowManagerUpdated: Boolean = false
     ) {
+        val mode = CutoutAwareLayoutStrategy.resolveMode(lastEvent != null, lastExpanded)
         val diag = IslandTapDiagnostics(
-            tapReceived = true,
+            tapReceived = actionDownReceived || actionUpReceived || tapRecognized,
             targetResolved = targetResolved,
             actionDispatched = actionDispatched,
             actionResult = actionResult,
-            failureReason = failureReason
+            failureReason = failureReason,
+            touchEventStage = touchEventStage,
+            actionDownReceived = actionDownReceived,
+            actionUpReceived = actionUpReceived,
+            tapRecognized = tapRecognized,
+            callbackInvoked = callbackInvoked,
+            stateUpdated = stateUpdated,
+            windowManagerUpdated = windowManagerUpdated,
+            islandMode = mode.label
         )
         _lastTapDiagnostics.value = diag
         PrivacyLogger.d(
             TAG,
-            "tap target=$targetResolved action=$actionDispatched result=$actionResult err=${failureReason ?: "none"}"
+            "tap stage=$touchEventStage mode=${mode.label} target=$targetResolved action=$actionDispatched wm=$windowManagerUpdated result=$actionResult err=${failureReason ?: "none"}"
         )
     }
+
+    internal fun buildWindowLayoutParamsForInspection(placement: OverlayPlacement): WindowManager.LayoutParams =
+        buildWindowLayoutParams(placement)
 
     private fun computePlacement(
         geometry: com.pixelpulse.android.core.layout.DisplayGeometrySnapshot,
@@ -377,13 +398,18 @@ class OverlayController(
         activeWidthDp = currentAppearance.islandSize.widthDp,
         extraTopSpacingDp = currentAppearance.extraTopSpacingDp,
         idleMarginDp = currentAppearance.idleMarginDp,
-        expandedHeightDp = if (mode == OverlayIslandMode.EXPANDED && lastEvent is PulseEvent.Media) 108f else 78f,
+        expandedHeightDp = if (mode == OverlayIslandMode.EXPANDED && lastEvent is PulseEvent.Media) 112f else 78f,
         compactNotificationIconOnly = mode == OverlayIslandMode.ACTIVE && lastEvent is PulseEvent.Notification,
         compactMediaCutoutPair = mode == OverlayIslandMode.ACTIVE && lastEvent is PulseEvent.Media
     )
 
-    private fun attachOrUpdateOverlay(event: PulseEvent?, isExpanded: Boolean) {
-        val wm = windowManager ?: return
+    private var lastWindowUpdateError: String? = null
+
+    private fun attachOrUpdateOverlay(event: PulseEvent?, isExpanded: Boolean): Boolean {
+        val wm = windowManager ?: run {
+            lastWindowUpdateError = "WINDOW_MANAGER_NULL"
+            return false
+        }
         val mode = CutoutAwareLayoutStrategy.resolveMode(event != null, isExpanded)
         val geometry = DisplayGeometryReader.read(context)
         val placement = computePlacement(geometry, mode)
@@ -391,11 +417,14 @@ class OverlayController(
         val view = overlayView ?: buildMinimalPillView()
         applyModeAndStyle(view, mode, placement, event)
 
+        val wmUpdated: Boolean
         if (overlayView == null) {
             val params = buildWindowLayoutParams(placement)
             try {
                 wm.addView(view, params)
                 overlayView = view
+                lastWindowUpdateError = null
+                wmUpdated = true
                 _state.value = _state.value.copy(
                     isOverlayShowing = true,
                     activationState = OverlayActivationState.ENABLED,
@@ -410,6 +439,7 @@ class OverlayController(
             } catch (t: Throwable) {
                 PrivacyLogger.e(TAG, "Failed to attach overlay view: ${t.javaClass.simpleName}")
                 overlayView = null
+                lastWindowUpdateError = "addView:${t.javaClass.simpleName}"
                 _state.value = _state.value.copy(
                     masterSwitchEnabled = false,
                     isOverlayShowing = false,
@@ -417,13 +447,17 @@ class OverlayController(
                     statusMessage = "Couldn't show the floating island right now.",
                     technicalStatus = "addView failed: ${t.javaClass.simpleName}"
                 )
-                return
+                return false
             }
         } else {
             val params = view.layoutParams as? WindowManager.LayoutParams
-            if (params != null) {
+            wmUpdated = if (params != null) {
                 animateLayoutUpdate(wm, view, params, placement)
+            } else {
+                lastWindowUpdateError = "LAYOUT_PARAMS_MISSING"
+                false
             }
+            view.requestLayout()
             _state.value = _state.value.copy(
                 activationState = OverlayActivationState.ENABLED,
                 lastPlacement = placement,
@@ -432,7 +466,7 @@ class OverlayController(
                 } else {
                     "Active at camera cutout."
                 },
-                technicalStatus = placement.strategySummary
+                technicalStatus = if (wmUpdated) placement.strategySummary else "updateViewLayout failed: ${lastWindowUpdateError ?: "unknown"}"
             )
         }
 
@@ -441,6 +475,7 @@ class OverlayController(
                 captureMeasuredDiagnostics(view, mode, placement)
             }
         }
+        return wmUpdated
     }
 
     private fun animateLayoutUpdate(
@@ -448,7 +483,7 @@ class OverlayController(
         view: View,
         params: WindowManager.LayoutParams,
         target: OverlayPlacement
-    ) {
+    ): Boolean {
         sizeAnimator?.cancel()
         val durationMs = when (currentAppearance.animationStyle) {
             IslandAnimationStyle.MINIMAL -> 0L
@@ -467,10 +502,11 @@ class OverlayController(
             params.x = target.xOffsetPx
             params.y = target.yOffsetPx
             applyCutoutAndInsetFlags(params)
-            runCatching { wm.updateViewLayout(view, params) }
-            return
+            return applyWindowLayoutUpdate(wm, view, params)
         }
 
+        // Apply first frame immediately so WindowManager dimensions respond without waiting on choreographer.
+        var appliedFirstFrame = applyWindowLayoutUpdate(wm, view, params)
         sizeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = durationMs
             interpolator = DecelerateInterpolator()
@@ -486,10 +522,25 @@ class OverlayController(
                 params.x = (startX + (target.xOffsetPx - startX) * f).roundToInt()
                 params.y = (startY + (target.yOffsetPx - startY) * f).roundToInt()
                 applyCutoutAndInsetFlags(params)
-                runCatching { wm.updateViewLayout(view, params) }
+                appliedFirstFrame = applyWindowLayoutUpdate(wm, view, params) || appliedFirstFrame
             }
             start()
         }
+        return appliedFirstFrame
+    }
+
+    private fun applyWindowLayoutUpdate(
+        wm: WindowManager,
+        view: View,
+        params: WindowManager.LayoutParams
+    ): Boolean = try {
+        wm.updateViewLayout(view, params)
+        lastWindowUpdateError = null
+        true
+    } catch (t: Throwable) {
+        lastWindowUpdateError = "updateViewLayout:${t.javaClass.simpleName}"
+        PrivacyLogger.w(TAG, "updateViewLayout failed: ${t.javaClass.simpleName}")
+        false
     }
 
     private fun buildWindowLayoutParams(
@@ -644,10 +695,69 @@ class OverlayController(
         val slotPx = (24f * density).roundToInt()
         val gapPx = (8f * density).roundToInt()
         val edgePadPx = (6f * density).roundToInt()
-        val btnPx = (36f * density).roundToInt()
+        val btnPx = (44f * density).roundToInt()
         val expArtPx = (42f * density).roundToInt()
 
-        val container = LinearLayout(context).apply {
+        val touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.coerceAtLeast((8f * density).roundToInt())
+        val container = OverlayTouchContainer(
+            context = context,
+            touchSlopPx = touchSlopPx,
+            swipeThresholdPx = swipeThresholdPx,
+            longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong(),
+            onActionDown = {
+                recordTapDiagnostic(
+                    targetResolved = resolveTapTargetLabel(),
+                    actionDispatched = "PENDING",
+                    actionResult = "DOWN_RECEIVED",
+                    touchEventStage = "ACTION_DOWN",
+                    actionDownReceived = true,
+                    actionUpReceived = false,
+                    tapRecognized = false,
+                    callbackInvoked = false
+                )
+            },
+            onTap = { targetView ->
+                val mode = CutoutAwareLayoutStrategy.resolveMode(lastEvent != null, lastExpanded)
+                dispatchGestureAction(
+                    view = targetView,
+                    action = IslandGestureHandler.onSingleTap(mode, lastEvent != null),
+                    targetResolved = resolveTapTargetLabel(),
+                    isLongPress = false,
+                    touchEventStage = "ACTION_UP_TAP"
+                )
+            },
+            onLongPress = { targetView ->
+                dispatchGestureAction(
+                    view = targetView,
+                    action = IslandGestureHandler.onLongPress(),
+                    targetResolved = "ISLAND_LONG_PRESS",
+                    isLongPress = true,
+                    touchEventStage = "LONG_PRESS"
+                )
+            },
+            onSwipe = { targetView, deltaX, deltaY ->
+                val mode = CutoutAwareLayoutStrategy.resolveMode(lastEvent != null, lastExpanded)
+                val action = IslandGestureHandler.onSwipe(
+                    deltaX = deltaX,
+                    deltaY = deltaY,
+                    thresholdPx = swipeThresholdPx,
+                    mode = mode,
+                    hasActiveEvent = lastEvent != null
+                )
+                if (action != IslandGestureAction.NONE) {
+                    dispatchGestureAction(
+                        view = targetView,
+                        action = action,
+                        targetResolved = "ISLAND_SWIPE",
+                        isLongPress = false,
+                        touchEventStage = "SWIPE"
+                    )
+                    true
+                } else {
+                    false
+                }
+            }
+        ).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             elevation = 6f * density
@@ -836,74 +946,6 @@ class OverlayController(
         container.addView(title)
         container.addView(subtitle)
 
-        val gestureDetector = GestureDetector(
-            context,
-            object : GestureDetector.SimpleOnGestureListener() {
-                override fun onDown(e: MotionEvent): Boolean = true
-
-                // Use onSingleTapUp for immediate, reliable overlay taps (avoids 300ms
-                // onSingleTapConfirmed drop on WindowManager overlay windows).
-                override fun onSingleTapUp(e: MotionEvent): Boolean {
-                    val mode = CutoutAwareLayoutStrategy.resolveMode(lastEvent != null, lastExpanded)
-                    val target = when {
-                        mode == OverlayIslandMode.IDLE -> "IDLE_RING"
-                        mode == OverlayIslandMode.ACTIVE && lastEvent is PulseEvent.Media -> "COMPACT_MEDIA_PILL"
-                        mode == OverlayIslandMode.ACTIVE -> "COMPACT_ISLAND"
-                        else -> "EXPANDED_BACKGROUND"
-                    }
-                    dispatchGestureAction(
-                        view = container,
-                        action = IslandGestureHandler.onSingleTap(mode, lastEvent != null),
-                        targetResolved = target,
-                        isLongPress = false
-                    )
-                    return true
-                }
-
-                override fun onLongPress(e: MotionEvent) {
-                    dispatchGestureAction(
-                        view = container,
-                        action = IslandGestureHandler.onLongPress(),
-                        targetResolved = "ISLAND_LONG_PRESS",
-                        isLongPress = true
-                    )
-                }
-
-                override fun onFling(
-                    e1: MotionEvent?,
-                    e2: MotionEvent,
-                    velocityX: Float,
-                    velocityY: Float
-                ): Boolean {
-                    if (e1 == null) return false
-                    val mode = CutoutAwareLayoutStrategy.resolveMode(lastEvent != null, lastExpanded)
-                    val action = IslandGestureHandler.onSwipe(
-                        deltaX = e2.rawX - e1.rawX,
-                        deltaY = e2.rawY - e1.rawY,
-                        thresholdPx = swipeThresholdPx,
-                        mode = mode,
-                        hasActiveEvent = lastEvent != null
-                    )
-                    if (action != IslandGestureAction.NONE) {
-                        dispatchGestureAction(
-                            view = container,
-                            action = action,
-                            targetResolved = "ISLAND_SWIPE",
-                            isLongPress = false
-                        )
-                        return true
-                    }
-                    return false
-                }
-            }
-        )
-
-        container.setOnTouchListener { _, event ->
-            val handled = gestureDetector.onTouchEvent(event)
-            // Always claim ACTION_DOWN so subsequent MOVE/UP events are delivered to this window.
-            handled || event.actionMasked == MotionEvent.ACTION_DOWN
-        }
-
         compactMediaRow = mediaRow
         mediaArtworkView = mediaArt
         mediaCameraSpacer = cameraSpacer
@@ -921,6 +963,16 @@ class OverlayController(
         return container
     }
 
+    private fun resolveTapTargetLabel(): String {
+        val mode = CutoutAwareLayoutStrategy.resolveMode(lastEvent != null, lastExpanded)
+        return when {
+            mode == OverlayIslandMode.IDLE -> "IDLE_RING"
+            mode == OverlayIslandMode.ACTIVE && lastEvent is PulseEvent.Media -> "COMPACT_MEDIA_PILL"
+            mode == OverlayIslandMode.ACTIVE -> "COMPACT_ISLAND"
+            else -> "EXPANDED_BACKGROUND"
+        }
+    }
+
     private fun performTapHaptic(view: View) {
         if (currentAppearance.hapticsEnabled) {
             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -930,27 +982,79 @@ class OverlayController(
     private fun dispatchMediaAppOpen(target: String) {
         try {
             interactionCallbacks.onOpenMediaApp(target)
-            recordTapDiagnostic(target, "OPEN_MEDIA_APP", "DISPATCHED")
+            recordTapDiagnostic(
+                targetResolved = target,
+                actionDispatched = "OPEN_MEDIA_APP",
+                actionResult = "DISPATCHED",
+                touchEventStage = "CHILD_CLICK",
+                callbackInvoked = true
+            )
         } catch (t: Throwable) {
-            recordTapDiagnostic(target, "OPEN_MEDIA_APP", "FAILED", t.javaClass.simpleName)
+            recordTapDiagnostic(
+                targetResolved = target,
+                actionDispatched = "OPEN_MEDIA_APP",
+                actionResult = "FAILED",
+                failureReason = t.javaClass.simpleName,
+                touchEventStage = "CHILD_CLICK",
+                callbackInvoked = false
+            )
         }
     }
 
     private fun dispatchMediaControl(action: MediaControlAction, target: String) {
         try {
             interactionCallbacks.onMediaControl(action)
-            recordTapDiagnostic(target, "MEDIA_${action.name}", "DISPATCHED")
+            recordTapDiagnostic(
+                targetResolved = target,
+                actionDispatched = "MEDIA_${action.name}",
+                actionResult = "DISPATCHED",
+                touchEventStage = "CHILD_CLICK",
+                callbackInvoked = true
+            )
         } catch (t: Throwable) {
-            recordTapDiagnostic(target, "MEDIA_${action.name}", "FAILED", t.javaClass.simpleName)
+            recordTapDiagnostic(
+                targetResolved = target,
+                actionDispatched = "MEDIA_${action.name}",
+                actionResult = "FAILED",
+                failureReason = t.javaClass.simpleName,
+                touchEventStage = "CHILD_CLICK",
+                callbackInvoked = false
+            )
         }
     }
 
     private fun dispatchCollapseFrom(target: String) {
         try {
+            val wmUpdated = applyImmediateExpandedTransition(expanded = false)
             interactionCallbacks.onSetExpanded(false)
-            recordTapDiagnostic(target, "COLLAPSE", "DISPATCHED")
+            recordTapDiagnostic(
+                targetResolved = target,
+                actionDispatched = "COLLAPSE",
+                actionResult = "DISPATCHED",
+                failureReason = if (!wmUpdated && overlayView != null) lastWindowUpdateError else null,
+                touchEventStage = "HEADER_CLICK",
+                callbackInvoked = true,
+                stateUpdated = true,
+                windowManagerUpdated = wmUpdated
+            )
         } catch (t: Throwable) {
-            recordTapDiagnostic(target, "COLLAPSE", "FAILED", t.javaClass.simpleName)
+            recordTapDiagnostic(
+                targetResolved = target,
+                actionDispatched = "COLLAPSE",
+                actionResult = "FAILED",
+                failureReason = t.javaClass.simpleName,
+                touchEventStage = "HEADER_CLICK",
+                callbackInvoked = false
+            )
+        }
+    }
+
+    private fun applyImmediateExpandedTransition(expanded: Boolean): Boolean {
+        lastExpanded = expanded
+        return if (_state.value.masterSwitchEnabled && _state.value.hasPermission && overlayView != null) {
+            attachOrUpdateOverlay(lastEvent, expanded)
+        } else {
+            false
         }
     }
 
@@ -958,7 +1062,8 @@ class OverlayController(
         view: View,
         action: IslandGestureAction,
         targetResolved: String,
-        isLongPress: Boolean
+        isLongPress: Boolean,
+        touchEventStage: String = "ACTION_UP_TAP"
     ) {
         if (currentAppearance.hapticsEnabled && action != IslandGestureAction.NONE) {
             val constant = if (isLongPress) {
@@ -971,20 +1076,54 @@ class OverlayController(
         try {
             when (action) {
                 IslandGestureAction.EXPAND -> {
+                    val wmUpdated = applyImmediateExpandedTransition(expanded = true)
                     interactionCallbacks.onSetExpanded(true)
-                    recordTapDiagnostic(targetResolved, "EXPAND", "DISPATCHED")
+                    recordTapDiagnostic(
+                        targetResolved = targetResolved,
+                        actionDispatched = "EXPAND",
+                        actionResult = "DISPATCHED",
+                        failureReason = if (!wmUpdated && overlayView != null) lastWindowUpdateError else null,
+                        touchEventStage = touchEventStage,
+                        callbackInvoked = true,
+                        stateUpdated = true,
+                        windowManagerUpdated = wmUpdated
+                    )
                 }
                 IslandGestureAction.COLLAPSE -> {
+                    val wmUpdated = applyImmediateExpandedTransition(expanded = false)
                     interactionCallbacks.onSetExpanded(false)
-                    recordTapDiagnostic(targetResolved, "COLLAPSE", "DISPATCHED")
+                    recordTapDiagnostic(
+                        targetResolved = targetResolved,
+                        actionDispatched = "COLLAPSE",
+                        actionResult = "DISPATCHED",
+                        failureReason = if (!wmUpdated && overlayView != null) lastWindowUpdateError else null,
+                        touchEventStage = touchEventStage,
+                        callbackInvoked = true,
+                        stateUpdated = true,
+                        windowManagerUpdated = wmUpdated
+                    )
                 }
                 IslandGestureAction.DISMISS_ACTIVITY -> {
                     val event = lastEvent
                     if (event != null) {
                         interactionCallbacks.onDismissEvent(event.id)
-                        recordTapDiagnostic(targetResolved, "DISMISS_ACTIVITY", "DISPATCHED")
+                        recordTapDiagnostic(
+                            targetResolved = targetResolved,
+                            actionDispatched = "DISMISS_ACTIVITY",
+                            actionResult = "DISPATCHED",
+                            touchEventStage = touchEventStage,
+                            callbackInvoked = true,
+                            stateUpdated = true
+                        )
                     } else {
-                        recordTapDiagnostic(targetResolved, "DISMISS_ACTIVITY", "IGNORED", "NO_ACTIVE_EVENT")
+                        recordTapDiagnostic(
+                            targetResolved = targetResolved,
+                            actionDispatched = "DISMISS_ACTIVITY",
+                            actionResult = "IGNORED",
+                            failureReason = "NO_ACTIVE_EVENT",
+                            touchEventStage = touchEventStage,
+                            callbackInvoked = false
+                        )
                     }
                 }
                 IslandGestureAction.OPEN_APP -> {
@@ -995,24 +1134,55 @@ class OverlayController(
                                 conversationKey = current.conversationKey!!,
                                 source = NotificationOpenSource.OVERLAY_LONG_PRESS
                             )
-                            recordTapDiagnostic(targetResolved, "OPEN_NOTIFICATION", "DISPATCHED")
+                            recordTapDiagnostic(
+                                targetResolved = targetResolved,
+                                actionDispatched = "OPEN_NOTIFICATION",
+                                actionResult = "DISPATCHED",
+                                touchEventStage = touchEventStage,
+                                callbackInvoked = true
+                            )
                         }
                         current is PulseEvent.Media -> {
                             interactionCallbacks.onOpenMediaApp(targetResolved)
-                            recordTapDiagnostic(targetResolved, "OPEN_MEDIA_APP", "DISPATCHED")
+                            recordTapDiagnostic(
+                                targetResolved = targetResolved,
+                                actionDispatched = "OPEN_MEDIA_APP",
+                                actionResult = "DISPATCHED",
+                                touchEventStage = touchEventStage,
+                                callbackInvoked = true
+                            )
                         }
                         else -> {
                             interactionCallbacks.onOpenApp()
-                            recordTapDiagnostic(targetResolved, "OPEN_APP", "DISPATCHED")
+                            recordTapDiagnostic(
+                                targetResolved = targetResolved,
+                                actionDispatched = "OPEN_APP",
+                                actionResult = "DISPATCHED",
+                                touchEventStage = touchEventStage,
+                                callbackInvoked = true
+                            )
                         }
                     }
                 }
                 IslandGestureAction.NONE -> {
-                    recordTapDiagnostic(targetResolved, "NONE", "IGNORED")
+                    recordTapDiagnostic(
+                        targetResolved = targetResolved,
+                        actionDispatched = "NONE",
+                        actionResult = "IGNORED",
+                        touchEventStage = touchEventStage,
+                        callbackInvoked = false
+                    )
                 }
             }
         } catch (t: Throwable) {
-            recordTapDiagnostic(targetResolved, action.name, "FAILED", t.javaClass.simpleName)
+            recordTapDiagnostic(
+                targetResolved = targetResolved,
+                actionDispatched = action.name,
+                actionResult = "FAILED",
+                failureReason = t.javaClass.simpleName,
+                touchEventStage = touchEventStage,
+                callbackInvoked = false
+            )
         }
     }
 
@@ -1253,3 +1423,128 @@ class OverlayController(
         const val TAG = "OverlayController"
     }
 }
+
+/**
+ * Deterministic touch state machine for the floating island overlay window.
+ *
+ * - Never steals child button clicks (`onInterceptTouchEvent` only intercepts real swipes).
+ * - Replaces `GestureDetector` so small top-edge bezel drift never silently drops taps.
+ * - Cancels long-press timers cleanly on move, up, cancel, and window detach.
+ */
+@SuppressLint("ViewConstructor", "ClickableViewAccessibility")
+internal class OverlayTouchContainer(
+    context: Context,
+    private val touchSlopPx: Int,
+    private val swipeThresholdPx: Float,
+    private val longPressTimeoutMs: Long,
+    private val onActionDown: () -> Unit,
+    private val onTap: (View) -> Unit,
+    private val onLongPress: (View) -> Unit,
+    private val onSwipe: (View, Float, Float) -> Boolean
+) : LinearLayout(context) {
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var downRawX = 0f
+    private var downRawY = 0f
+    private var longPressFired = false
+    private var movedPastSlop = false
+    private var tracking = false
+
+    private val longPressRunnable = Runnable {
+        if (tracking && !movedPastSlop) {
+            longPressFired = true
+            onLongPress(this)
+        }
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downRawX = ev.rawX
+                downRawY = ev.rawY
+                movedPastSlop = false
+                longPressFired = false
+                tracking = true
+                onActionDown()
+                // Let clickable child controls handle their own ACTION_DOWN/ACTION_UP.
+                return false
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (!tracking) return false
+                val dx = ev.rawX - downRawX
+                val dy = ev.rawY - downRawY
+                val dist = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                if (dist > touchSlopPx) {
+                    movedPastSlop = true
+                    handler.removeCallbacks(longPressRunnable)
+                }
+                // Intercept only on genuine swipe so child buttons never lose normal clicks.
+                return kotlin.math.abs(dx) >= swipeThresholdPx || kotlin.math.abs(dy) >= swipeThresholdPx
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                tracking = false
+                handler.removeCallbacks(longPressRunnable)
+                return false
+            }
+        }
+        return false
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downRawX = event.rawX
+                downRawY = event.rawY
+                movedPastSlop = false
+                longPressFired = false
+                tracking = true
+                handler.removeCallbacks(longPressRunnable)
+                handler.postDelayed(longPressRunnable, longPressTimeoutMs)
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                val dx = event.rawX - downRawX
+                val dy = event.rawY - downRawY
+                val dist = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                if (dist > touchSlopPx) {
+                    movedPastSlop = true
+                    handler.removeCallbacks(longPressRunnable)
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_UP -> {
+                handler.removeCallbacks(longPressRunnable)
+                if (!tracking) return false
+                tracking = false
+                if (longPressFired) return true
+
+                val dx = event.rawX - downRawX
+                val dy = event.rawY - downRawY
+                if (kotlin.math.abs(dx) >= swipeThresholdPx || kotlin.math.abs(dy) >= swipeThresholdPx) {
+                    onSwipe(this, dx, dy)
+                    return true
+                }
+                onTap(this)
+                return true
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                tracking = false
+                handler.removeCallbacks(longPressRunnable)
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun onDetachedFromWindow() {
+        tracking = false
+        handler.removeCallbacks(longPressRunnable)
+        super.onDetachedFromWindow()
+    }
+}
+

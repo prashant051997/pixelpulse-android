@@ -139,6 +139,8 @@ fun AiPreferencesScreen(
         NanoCapabilityState.DOWNLOADING,
         NanoCapabilityState.PROCESSING,
         NanoCapabilityState.CHECKING -> semantic.warning
+        NanoCapabilityState.ERROR -> semantic.critical
+        NanoCapabilityState.UNKNOWN,
         NanoCapabilityState.TEMPORARILY_UNAVAILABLE,
         NanoCapabilityState.UNSUPPORTED -> MaterialTheme.colorScheme.onSurfaceVariant
     }
@@ -213,6 +215,13 @@ fun AiPreferencesScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (!state.lastGeminiRefreshError.isNullOrBlank() && state.lastGeminiRefreshError != capability.detail) {
+                            Text(
+                                text = "Last refresh issue: ${state.lastGeminiRefreshError}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = semantic.warning
+                            )
+                        }
                         if (state.isCheckingLocalAi) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -582,6 +591,8 @@ fun DeveloperToolsScreen(
     onRefreshCameraDiagnostics: () -> Unit,
     onCopyNotificationDiagnostics: () -> Unit,
     onCopyTapDiagnostics: () -> Unit,
+    onCopyMediaDiagnostics: () -> Unit,
+    onCopyGeminiDiagnostics: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -590,7 +601,9 @@ fun DeveloperToolsScreen(
     val notifDiagnosticsText = state.lastNotificationLaunchDiagnostics?.formatPlainText()
         ?: "No notification open attempts yet. Tap a notification card, Open button, or overlay notification to record diagnostics (never logs message text)."
     val tapDiagnosticsText = state.lastIslandTapDiagnostics?.formatPlainText()
-        ?: "No overlay taps recorded yet. Tap the floating island to capture privacy-safe diagnostics."
+        ?: "No overlay taps recorded yet. Tap the floating island to capture privacy-safe stage diagnostics."
+    val mediaDiagnosticsText = state.mediaDiagnostics.formatPlainText()
+    val geminiDiagnosticsText = state.geminiDiagnostics.formatPlainText()
 
     LazyColumn(
         modifier = modifier
@@ -609,41 +622,34 @@ fun DeveloperToolsScreen(
             }
         }
 
-        // Privacy-safe island tap diagnostics
+        // Privacy-safe island diagnostics
         item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Island tap diagnostics",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = PixelPulseThemeDefaults.semanticColors.info
-                    )
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest
-                    ) {
-                        Text(
-                            text = tapDiagnosticsText,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                    Button(
-                        onClick = onCopyTapDiagnostics,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("COPY ISLAND TAP DIAGNOSTICS")
-                    }
-                }
-            }
+            DiagnosticsCard(
+                title = "Island diagnostics",
+                body = tapDiagnosticsText,
+                buttonLabel = "COPY ISLAND DIAGNOSTICS",
+                onCopy = onCopyTapDiagnostics
+            )
+        }
+
+        // Privacy-safe media diagnostics
+        item {
+            DiagnosticsCard(
+                title = "Media diagnostics",
+                body = mediaDiagnosticsText,
+                buttonLabel = "COPY MEDIA DIAGNOSTICS",
+                onCopy = onCopyMediaDiagnostics
+            )
+        }
+
+        // Privacy-safe Gemini Nano diagnostics
+        item {
+            DiagnosticsCard(
+                title = "Gemini Nano diagnostics",
+                body = geminiDiagnosticsText,
+                buttonLabel = "COPY GEMINI DIAGNOSTICS",
+                onCopy = onCopyGeminiDiagnostics
+            )
         }
 
         // Privacy-safe notification PendingIntent launch diagnostics
@@ -887,6 +893,48 @@ private fun DevFlagRow(
             }
             Spacer(modifier = Modifier.width(8.dp))
             Switch(checked = enabled, enabled = descriptor.userToggleable, onCheckedChange = onToggle)
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticsCard(
+    title: String,
+    body: String,
+    buttonLabel: String,
+    onCopy: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                color = PixelPulseThemeDefaults.semanticColors.info
+            )
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest
+            ) {
+                Text(
+                    text = body,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+            Button(
+                onClick = onCopy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(buttonLabel)
+            }
         }
     }
 }

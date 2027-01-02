@@ -1,7 +1,7 @@
 package com.pixelpulse.android.core.layout
 
 /**
- * Privacy-safe tap diagnostic event for the floating island overlay.
+ * Privacy-safe stage-by-stage tap & expansion diagnostic record for the floating island overlay.
  * Never records notification text, sender names, song titles, or personal content.
  */
 data class IslandTapDiagnostics(
@@ -10,15 +10,30 @@ data class IslandTapDiagnostics(
     val actionDispatched: String,
     val actionResult: String,
     val failureReason: String? = null,
+    val touchEventStage: String = "TAP",
+    val actionDownReceived: Boolean = tapReceived,
+    val actionUpReceived: Boolean = tapReceived,
+    val tapRecognized: Boolean = tapReceived,
+    val callbackInvoked: Boolean = actionResult == "DISPATCHED" || actionResult == "COMPLETED",
+    val stateUpdated: Boolean = false,
+    val windowManagerUpdated: Boolean = false,
+    val islandMode: String = "UNKNOWN",
     val timestampMillis: Long = System.currentTimeMillis()
 ) {
     fun formatPlainText(): String = buildString {
-        appendLine("PixelPulse Last Island Tap Diagnostics")
-        appendLine("======================================")
-        appendLine("- Tap received: $tapReceived")
+        appendLine("PixelPulse Island Diagnostics")
+        appendLine("=============================")
+        appendLine("- Stage: $touchEventStage")
+        appendLine("- Island mode: $islandMode")
+        appendLine("- ACTION_DOWN received: $actionDownReceived")
+        appendLine("- ACTION_UP received: $actionUpReceived")
+        appendLine("- Tap recognized: $tapRecognized")
         appendLine("- Target resolved: $targetResolved")
         appendLine("- Action dispatched: $actionDispatched")
-        appendLine("- Action result: $actionResult")
+        appendLine("- Callback invoked: $callbackInvoked")
+        appendLine("- State updated: $stateUpdated")
+        appendLine("- WindowManager updated: $windowManagerUpdated")
+        appendLine("- Result: $actionResult")
         appendLine("- Failure reason: ${failureReason ?: "none"}")
     }.trimEnd()
 }

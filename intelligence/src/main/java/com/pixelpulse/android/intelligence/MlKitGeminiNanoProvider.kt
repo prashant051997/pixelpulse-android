@@ -13,23 +13,8 @@ class MlKitGeminiNanoProvider(
 
     override val providerName: String = "ML Kit GenAI Summarization (Gemini Nano)"
 
-    override suspend fun checkAvailability(): LocalAvailabilityStatus {
-        val status = summarizationEngine.checkAvailability()
-        val mapped = when (status.state) {
-            NanoCapabilityState.READY, NanoCapabilityState.PROCESSING -> LocalModelState.AVAILABLE
-            NanoCapabilityState.DOWNLOAD_REQUIRED -> LocalModelState.DOWNLOADABLE
-            NanoCapabilityState.DOWNLOADING -> LocalModelState.DOWNLOADING
-            NanoCapabilityState.UNSUPPORTED -> LocalModelState.UNAVAILABLE
-            NanoCapabilityState.TEMPORARILY_UNAVAILABLE -> LocalModelState.CHECK_FAILED
-            NanoCapabilityState.CHECKING -> LocalModelState.NOT_CHECKED
-        }
-        return LocalAvailabilityStatus(
-            state = mapped,
-            detail = status.detail,
-            apiName = status.apiName,
-            checkedAtMillis = status.checkedAtMillis
-        )
-    }
+    override suspend fun checkAvailability(): LocalAvailabilityStatus =
+        summarizationEngine.checkAvailability().toLocalAvailabilityStatus()
 
     override suspend fun generate(request: IntelligenceRequest): IntelligenceResult {
         val summaryResult = summarizationEngine.summarize(
@@ -62,13 +47,10 @@ class MlKitGeminiNanoProvider(
                 message = "Input exceeds the on-device summarization limit."
             )
 
-            is NotificationSummaryResult.Unavailable -> {
-                val mapped = checkAvailability()
-                IntelligenceResult.LocalUnavailable(
-                    status = mapped,
-                    message = summaryResult.reason
-                )
-            }
+            is NotificationSummaryResult.Unavailable -> IntelligenceResult.LocalUnavailable(
+                status = summaryResult.capability.toLocalAvailabilityStatus(),
+                message = summaryResult.reason
+            )
 
             is NotificationSummaryResult.Error -> IntelligenceResult.Error(
                 providerLabel = providerName,

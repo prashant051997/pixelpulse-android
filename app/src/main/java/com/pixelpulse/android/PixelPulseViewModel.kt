@@ -17,6 +17,7 @@ import com.pixelpulse.android.core.layout.IslandTapDiagnostics
 import com.pixelpulse.android.core.layout.OverlayPlacement
 import com.pixelpulse.android.core.media.MediaControlAction
 import com.pixelpulse.android.core.media.MediaPlaybackSnapshot
+import com.pixelpulse.android.core.media.MediaSessionDiagnostics
 import com.pixelpulse.android.core.notifications.NotificationConversationGroup
 import com.pixelpulse.android.core.notifications.NotificationLaunchDiagnostics
 import com.pixelpulse.android.core.notifications.NotificationOpenSource
@@ -30,6 +31,7 @@ import com.pixelpulse.android.intelligence.CloudConsentState
 import com.pixelpulse.android.intelligence.CloudPayloadPreview
 import com.pixelpulse.android.intelligence.ConsentDecisionResult
 import com.pixelpulse.android.intelligence.DataCategory
+import com.pixelpulse.android.intelligence.GeminiNanoDiagnostics
 import com.pixelpulse.android.intelligence.IntelligenceRequest
 import com.pixelpulse.android.intelligence.IntelligenceRouter
 import com.pixelpulse.android.intelligence.LocalAvailabilityStatus
@@ -39,6 +41,7 @@ import com.pixelpulse.android.intelligence.NanoAvailabilityCoordinator
 import com.pixelpulse.android.intelligence.NanoCapabilityState
 import com.pixelpulse.android.intelligence.NanoCapabilityStatus
 import com.pixelpulse.android.intelligence.OnDeviceSummarizationEngine
+import com.pixelpulse.android.intelligence.toLocalAvailabilityStatus
 import com.pixelpulse.android.island.ActiveMediaSessionMonitor
 import com.pixelpulse.android.island.AppearancePreferencesStore
 import com.pixelpulse.android.island.DisplayGeometryReader
@@ -65,9 +68,11 @@ data class PixelPulseUiState(
     val appearance: AppearancePreferences = AppearancePreferences(),
     val geometryPlacement: OverlayPlacement? = null,
     val nanoCapability: NanoCapabilityStatus = NanoCapabilityStatus(
-        state = NanoCapabilityState.CHECKING,
+        state = NanoCapabilityState.UNKNOWN,
         detail = "Not checked yet."
     ),
+    val geminiDiagnostics: GeminiNanoDiagnostics = GeminiNanoDiagnostics(),
+    val lastGeminiRefreshError: String? = null,
     val hasNotificationAccess: Boolean = false,
     val notificationPreferences: NotificationPrivacyPreferences = NotificationPrivacyPreferences(),
     val notificationGroups: List<NotificationConversationGroup> = emptyList(),
@@ -75,6 +80,7 @@ data class PixelPulseUiState(
     val lastIslandTapDiagnostics: IslandTapDiagnostics? = null,
     val activeMediaSession: MediaPlaybackSnapshot? = null,
     val activeMediaArtwork: Bitmap? = null,
+    val mediaDiagnostics: MediaSessionDiagnostics = MediaSessionDiagnostics(),
     val localAiStatus: LocalAvailabilityStatus = LocalAvailabilityStatus(
         state = LocalModelState.NOT_CHECKED,
         detail = "Not checked yet."
@@ -111,6 +117,7 @@ class PixelPulseViewModel @Inject constructor(
             overlayState = overlayController.state.value,
             geometryPlacement = overlayController.state.value.lastPlacement,
             nanoCapability = summarizationEngine.capability.value,
+            geminiDiagnostics = summarizationEngine.diagnostics.value,
             localAiStatus = summarizationEngine.capability.value.toLocalAvailabilityStatus(),
             hasNotificationAccess = NotificationAccessHelper.isGranted(context),
             notificationPreferences = notificationRepository.preferences.value,
@@ -119,6 +126,7 @@ class PixelPulseViewModel @Inject constructor(
             lastIslandTapDiagnostics = overlayController.lastTapDiagnostics.value,
             activeMediaSession = mediaSessionMonitor.activeSession.value,
             activeMediaArtwork = mediaSessionMonitor.activeArtwork.value,
+            mediaDiagnostics = mediaSessionMonitor.mediaDiagnostics.value,
             cloudConsentState = consentManager.state.value
         )
     )
@@ -209,8 +217,18 @@ class PixelPulseViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            summarizationEngine.diagnostics.collect { diag ->
+                _uiState.update { it.copy(geminiDiagnostics = diag) }
+            }
+        }
+        viewModelScope.launch {
             availabilityCoordinator.isChecking.collect { checking ->
                 _uiState.update { it.copy(isCheckingLocalAi = checking) }
+            }
+        }
+        viewModelScope.launch {
+            availabilityCoordinator.lastRefreshError.collect { err ->
+                _uiState.update { it.copy(lastGeminiRefreshError = err) }
             }
         }
         viewModelScope.launch {
@@ -237,6 +255,11 @@ class PixelPulseViewModel @Inject constructor(
             mediaSessionMonitor.activeArtwork.collect { bitmap ->
                 _uiState.update { it.copy(activeMediaArtwork = bitmap) }
                 overlayController.updateMediaArtwork(bitmap)
+            }
+        }
+        viewModelScope.launch {
+            mediaSessionMonitor.mediaDiagnostics.collect { diag ->
+                _uiState.update { it.copy(mediaDiagnostics = diag) }
             }
         }
         viewModelScope.launch {
@@ -340,8 +363,25 @@ class PixelPulseViewModel @Inject constructor(
         val report = _uiState.value.lastIslandTapDiagnostics?.formatPlainText()
             ?: "No island tap attempts recorded yet."
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("PixelPulse Island Tap Diagnostics", report))
-        showBanner("Island tap diagnostics copied.")
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("PixelPulse Island Diagnostics", report))
+        showBanner("Island diagnostics copied.")
+        return report
+    }
+
+    fun copyMediaDiagnostics(): String {
+        mediaSessionMonitor.refreshDiagnostics()
+        val report = mediaSessionMonitor.mediaDiagnostics.value.formatPlainText()
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("PixelPulse Media Diagnostics", report))
+        showBanner("Media diagnostics copied.")
+        return report
+    }
+
+    fun copyGeminiDiagnostics(): String {
+        val report = summarizationEngine.diagnostics.value.formatPlainText()
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("PixelPulse Gemini Diagnostics", report))
+        showBanner("Gemini diagnostics copied.")
         return report
     }
 
@@ -660,21 +700,4 @@ class PixelPulseViewModel @Inject constructor(
         overlayController.stopCleanly()
         super.onCleared()
     }
-}
-
-private fun NanoCapabilityStatus.toLocalAvailabilityStatus(): LocalAvailabilityStatus {
-    val mapped = when (state) {
-        NanoCapabilityState.READY, NanoCapabilityState.PROCESSING -> LocalModelState.AVAILABLE
-        NanoCapabilityState.DOWNLOAD_REQUIRED -> LocalModelState.DOWNLOADABLE
-        NanoCapabilityState.DOWNLOADING -> LocalModelState.DOWNLOADING
-        NanoCapabilityState.UNSUPPORTED -> LocalModelState.UNAVAILABLE
-        NanoCapabilityState.TEMPORARILY_UNAVAILABLE -> LocalModelState.CHECK_FAILED
-        NanoCapabilityState.CHECKING -> LocalModelState.NOT_CHECKED
-    }
-    return LocalAvailabilityStatus(
-        state = mapped,
-        detail = detail,
-        apiName = apiName,
-        checkedAtMillis = checkedAtMillis
-    )
 }

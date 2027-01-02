@@ -222,7 +222,12 @@ fun HomeScreen(
                         icon = Icons.Rounded.AutoAwesome,
                         accent = semantic.info,
                         title = "On-device summaries",
-                        subtitle = "Gemini Nano • ${state.nanoCapability.state.label}\n${state.nanoCapability.detail}",
+                        subtitle = buildString {
+                            append("Gemini Nano • ${state.nanoCapability.state.label}\n${state.nanoCapability.detail}")
+                            if (!state.lastGeminiRefreshError.isNullOrBlank() && state.lastGeminiRefreshError != state.nanoCapability.detail) {
+                                append("\nLast refresh issue: ${state.lastGeminiRefreshError}")
+                            }
+                        },
                         onClick = onOpenFeatures
                     )
                     Row(
@@ -246,7 +251,7 @@ fun HomeScreen(
                         } else {
                             TextButton(
                                 onClick = onCheckLocalAi,
-                                enabled = true,
+                                enabled = state.nanoCapability.state != com.pixelpulse.android.intelligence.NanoCapabilityState.DOWNLOADING,
                                 modifier = Modifier.heightIn(min = 48.dp)
                             ) {
                                 Text("Check availability")
