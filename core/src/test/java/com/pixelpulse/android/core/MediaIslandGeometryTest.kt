@@ -153,7 +153,7 @@ class MediaIslandGeometryTest {
         assertEquals("Second Video", active2.title)
         assertFalse(active2.hasArtwork)
         assertEquals(2L, active2.artworkVersion)
-        assertEquals(0, router.state.value.queuedCount)
+        assertEquals(0, router.state.value.queuedEvents.size)
 
         // Stopped playback dismisses the event cleanly.
         router.dismiss("live-media")
