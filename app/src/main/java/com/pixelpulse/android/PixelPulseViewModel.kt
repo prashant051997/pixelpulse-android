@@ -1,5 +1,6 @@
 package com.pixelpulse.android
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
@@ -12,7 +13,11 @@ import com.pixelpulse.android.core.events.EventRouter
 import com.pixelpulse.android.core.events.IslandRoutingState
 import com.pixelpulse.android.core.events.PulseEvent
 import com.pixelpulse.android.core.layout.OverlayPlacement
+import com.pixelpulse.android.core.media.MediaControlAction
+import com.pixelpulse.android.core.media.MediaPlaybackSnapshot
 import com.pixelpulse.android.core.notifications.NotificationConversationGroup
+import com.pixelpulse.android.core.notifications.NotificationLaunchDiagnostics
+import com.pixelpulse.android.core.notifications.NotificationOpenSource
 import com.pixelpulse.android.core.notifications.NotificationPrivacyPreferences
 import com.pixelpulse.android.core.notifications.OpenNotificationResult
 import com.pixelpulse.android.core.registry.FeatureFlagRepository
@@ -32,6 +37,7 @@ import com.pixelpulse.android.intelligence.NanoAvailabilityCoordinator
 import com.pixelpulse.android.intelligence.NanoCapabilityState
 import com.pixelpulse.android.intelligence.NanoCapabilityStatus
 import com.pixelpulse.android.intelligence.OnDeviceSummarizationEngine
+import com.pixelpulse.android.island.ActiveMediaSessionMonitor
 import com.pixelpulse.android.island.AppearancePreferencesStore
 import com.pixelpulse.android.island.DisplayGeometryReader
 import com.pixelpulse.android.island.NotificationAccessHelper
@@ -63,6 +69,8 @@ data class PixelPulseUiState(
     val hasNotificationAccess: Boolean = false,
     val notificationPreferences: NotificationPrivacyPreferences = NotificationPrivacyPreferences(),
     val notificationGroups: List<NotificationConversationGroup> = emptyList(),
+    val lastNotificationLaunchDiagnostics: NotificationLaunchDiagnostics? = null,
+    val activeMediaSession: MediaPlaybackSnapshot? = null,
     val localAiStatus: LocalAvailabilityStatus = LocalAvailabilityStatus(
         state = LocalModelState.NOT_CHECKED,
         detail = "Not checked yet."
@@ -87,7 +95,8 @@ class PixelPulseViewModel @Inject constructor(
     private val intelligenceRouter: IntelligenceRouter,
     private val overlayController: OverlayController,
     private val appearanceStore: AppearancePreferencesStore,
-    private val notificationRepository: NotificationIntelligenceRepository
+    private val notificationRepository: NotificationIntelligenceRepository,
+    private val mediaSessionMonitor: ActiveMediaSessionMonitor
 ) : ViewModel() {
 
     private val availabilityCoordinator = NanoAvailabilityCoordinator(summarizationEngine)
@@ -102,6 +111,8 @@ class PixelPulseViewModel @Inject constructor(
             hasNotificationAccess = NotificationAccessHelper.isGranted(context),
             notificationPreferences = notificationRepository.preferences.value,
             notificationGroups = notificationRepository.groups.value,
+            lastNotificationLaunchDiagnostics = notificationRepository.lastLaunchDiagnostics.value,
+            activeMediaSession = mediaSessionMonitor.activeSession.value,
             cloudConsentState = consentManager.state.value
         )
     )
@@ -117,8 +128,11 @@ class PixelPulseViewModel @Inject constructor(
                 dismissEvent(eventId)
             }
 
-            override fun onOpenNotification(conversationKey: String) {
-                openOriginalNotification(conversationKey)
+            override fun onOpenNotification(
+                conversationKey: String,
+                source: NotificationOpenSource
+            ) {
+                openOriginalNotification(conversationKey, source, activityContext = null)
             }
 
             override fun onOpenApp() {
@@ -131,6 +145,7 @@ class PixelPulseViewModel @Inject constructor(
             }
         })
         observeStreams()
+        mediaSessionMonitor.startIfPermitted()
         // Non-blocking background availability probe — never delays startup.
         checkLocalAiAvailability(force = true)
     }
@@ -190,6 +205,16 @@ class PixelPulseViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            notificationRepository.lastLaunchDiagnostics.collect { diag ->
+                _uiState.update { it.copy(lastNotificationLaunchDiagnostics = diag) }
+            }
+        }
+        viewModelScope.launch {
+            mediaSessionMonitor.activeSession.collect { session ->
+                _uiState.update { it.copy(activeMediaSession = session) }
+            }
+        }
+        viewModelScope.launch {
             consentManager.state.collect { consent ->
                 _uiState.update { it.copy(cloudConsentState = consent) }
             }
@@ -209,6 +234,7 @@ class PixelPulseViewModel @Inject constructor(
     fun refreshOverlayPermissionAndGeometry() {
         overlayController.refreshPermission()
         refreshNotificationAccess()
+        mediaSessionMonitor.startIfPermitted()
     }
 
     fun refreshLocalAiIfStale() {
@@ -251,8 +277,12 @@ class PixelPulseViewModel @Inject constructor(
         }
     }
 
-    fun openOriginalNotification(conversationKey: String) {
-        when (val result = notificationRepository.openOriginalNotification(conversationKey)) {
+    fun openOriginalNotification(
+        conversationKey: String,
+        source: NotificationOpenSource = NotificationOpenSource.OTHER,
+        activityContext: Activity? = null
+    ) {
+        when (val result = notificationRepository.openOriginalNotification(conversationKey, source, activityContext)) {
             OpenNotificationResult.Opened -> Unit
             OpenNotificationResult.MissingIntent -> {
                 showBanner("Original notification link isn't available.")
@@ -261,8 +291,38 @@ class PixelPulseViewModel @Inject constructor(
                 showBanner("Original notification expired or was canceled.")
             }
             is OpenNotificationResult.LaunchFailed -> {
-                showBanner("Couldn't open the originating app (${result.reason}).")
+                showBanner(
+                    if (result.reason.contains("SecurityException", ignoreCase = true)) {
+                        "Android blocked opening this app (${result.reason}). Check Developer tools diagnostics."
+                    } else {
+                        "Couldn't open the originating app (${result.reason})."
+                    }
+                )
             }
+        }
+    }
+
+    fun copyNotificationLaunchDiagnostics(): String {
+        val report = _uiState.value.lastNotificationLaunchDiagnostics?.formatPlainText()
+            ?: "No notification open attempts recorded yet."
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("PixelPulse Notification Launch Diagnostics", report))
+        showBanner("Notification launch diagnostics copied.")
+        return report
+    }
+
+    fun sendMediaControl(action: MediaControlAction) {
+        if (!mediaSessionMonitor.sendControl(action)) {
+            showBanner("This media session doesn't expose that control right now.")
+        }
+    }
+
+    fun openActiveMediaApp(activityContext: Activity? = null) {
+        when (val result = mediaSessionMonitor.openActiveMediaApp(activityContext)) {
+            OpenNotificationResult.Opened -> Unit
+            OpenNotificationResult.MissingIntent -> showBanner("Active media app didn't provide an open link.")
+            OpenNotificationResult.CanceledIntent -> showBanner("Media app link expired.")
+            is OpenNotificationResult.LaunchFailed -> showBanner("Couldn't open media app (${result.reason}).")
         }
     }
 

@@ -1,5 +1,6 @@
 package com.pixelpulse.android.island
 
+import android.app.Activity
 import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.content.Context
@@ -11,12 +12,16 @@ import com.pixelpulse.android.core.events.EventPriority
 import com.pixelpulse.android.core.events.EventRouter
 import com.pixelpulse.android.core.events.PulseEvent
 import com.pixelpulse.android.core.events.PulseEventSource
+import com.pixelpulse.android.core.logging.PrivacyLogger
 import com.pixelpulse.android.core.notifications.CapturedNotification
 import com.pixelpulse.android.core.notifications.DismissNotificationResult
 import com.pixelpulse.android.core.notifications.NotificationConversationGroup
 import com.pixelpulse.android.core.notifications.NotificationGrouper
+import com.pixelpulse.android.core.notifications.NotificationLaunchDiagnostics
+import com.pixelpulse.android.core.notifications.NotificationOpenSource
 import com.pixelpulse.android.core.notifications.NotificationPrivacyPreferences
 import com.pixelpulse.android.core.notifications.OpenNotificationResult
+import com.pixelpulse.android.core.notifications.PendingIntentBalMode
 import com.pixelpulse.android.intelligence.ConversationTurn
 import com.pixelpulse.android.intelligence.NanoCapabilityState
 import com.pixelpulse.android.intelligence.NotificationSummaryRequest
@@ -45,9 +50,10 @@ object NotificationAccessHelper {
 
 /**
  * Central in-memory coordinator for notification grouping, on-device Gemini Nano summarization,
- * privacy enforcement, safe PendingIntent opening, and system dismissal via [PulseNotificationListenerService].
+ * privacy enforcement, safe Activity/Overlay PendingIntent launching with BAL diagnostics,
+ * and system dismissal via [PulseNotificationListenerService].
  *
- * Zero network calls and zero private text logging.
+ * Zero network calls and zero logging of titles, senders, messages, or conversation contents.
  */
 class NotificationIntelligenceRepository(
     private val context: Context,
@@ -56,9 +62,9 @@ class NotificationIntelligenceRepository(
     private val preferencesStore: NotificationPreferencesStore,
     private val notificationAccessChecker: () -> Boolean = { NotificationAccessHelper.isGranted(context) },
     private val systemNotificationCanceler: (String) -> Boolean = PulseNotificationListenerService::cancelSystemNotification,
-    private val pendingIntentSender: (PendingIntent) -> OpenNotificationResult = { intent ->
-        sendPendingIntentSafely(context, intent)
-    }
+    private val overlayPermissionChecker: () -> Boolean = { OverlayPermissionHelper.canDrawOverlays(context) },
+    private val pendingIntentSender: (PendingIntent, Activity?, PendingIntentBalMode) -> OpenNotificationResult =
+        { intent, activity, balMode -> sendPendingIntentSafely(activity ?: context, intent, balMode) }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val grouper = NotificationGrouper()
@@ -73,6 +79,9 @@ class NotificationIntelligenceRepository(
 
     private val _listenerConnected = MutableStateFlow(false)
     val listenerConnected: StateFlow<Boolean> = _listenerConnected.asStateFlow()
+
+    private val _lastLaunchDiagnostics = MutableStateFlow<NotificationLaunchDiagnostics?>(null)
+    val lastLaunchDiagnostics: StateFlow<NotificationLaunchDiagnostics?> = _lastLaunchDiagnostics.asStateFlow()
 
     init {
         scope.launch {
@@ -106,11 +115,18 @@ class NotificationIntelligenceRepository(
         val prefs = _preferences.value
         if (!notificationAccessChecker() || !prefs.enabled) return
 
+        // CRITICAL: Never touch pendingIntentsByRawKey before filtering out group summaries,
+        // excluded apps, silent notifications, or empty non-redacted updates. WhatsApp posts
+        // group-summary notifications alongside conversation notifications; rejecting them early
+        // guarantees a valid conversation PendingIntent is never accidentally wiped.
+        if (notification.isGroupSummary) return
+        if (notification.packageName in prefs.excludedPackages) return
+        if (prefs.hideSilentNotifications && notification.isSilent) return
+        if (notification.text.isBlank() && !notification.isSensitiveRedacted) return
+
         val rawKey = notification.notificationKey.substringBefore('#')
         if (contentIntent != null) {
             pendingIntentsByRawKey[rawKey] = contentIntent
-        } else {
-            pendingIntentsByRawKey.remove(rawKey)
         }
 
         val normalized = notification.copy(hasOriginalAction = contentIntent != null)
@@ -153,15 +169,124 @@ class NotificationIntelligenceRepository(
         _groups.value = grouper.snapshot()
     }
 
-    fun openOriginalNotification(conversationKey: String): OpenNotificationResult {
+    /**
+     * Launches the notification's ORIGINAL `PendingIntent` (preserving conversation deep links).
+     * Never fabricates a generic app-launch intent as a substitute.
+     *
+     * Pass a visible [activityContext] when invoked from Compose UI callbacks so the send
+     * carries the foreground Activity's visibility/BAL token; never retained beyond this call.
+     */
+    fun openOriginalNotification(
+        conversationKey: String,
+        source: NotificationOpenSource = NotificationOpenSource.OTHER,
+        activityContext: Activity? = null
+    ): OpenNotificationResult {
         val group = _groups.value.firstOrNull { it.conversationKey == conversationKey }
-            ?: return OpenNotificationResult.MissingIntent
-        val entry = resolvePendingIntentEntry(group)
-        if (entry == null) {
-            markOriginalActionUnavailable(conversationKey)
+        if (group == null) {
+            recordLaunchDiagnostics(
+                NotificationLaunchDiagnostics(
+                    packageName = "unknown",
+                    contentIntentCaptured = false,
+                    creatorPackage = null,
+                    isActivityIntent = null,
+                    invocationSource = source,
+                    contextKind = contextKindLabel(activityContext, source),
+                    balMode = selectBalMode(
+                        sdkInt = Build.VERSION.SDK_INT,
+                        hasVisibleActivity = isUsableActivity(activityContext),
+                        hasOverlayPermission = overlayPermissionChecker()
+                    ),
+                    outcome = "MISSING_GROUP",
+                    androidBlockedStatus = "No matching conversation group found in memory."
+                )
+            )
             return OpenNotificationResult.MissingIntent
         }
-        val result = pendingIntentSender(entry.second)
+
+        val entry = resolvePendingIntentEntry(group)
+        val hasVisibleActivity = isUsableActivity(activityContext)
+        val balMode = selectBalMode(
+            sdkInt = Build.VERSION.SDK_INT,
+            hasVisibleActivity = hasVisibleActivity,
+            hasOverlayPermission = overlayPermissionChecker()
+        )
+        val contextKind = contextKindLabel(activityContext, source)
+
+        if (entry == null) {
+            markOriginalActionUnavailable(conversationKey)
+            recordLaunchDiagnostics(
+                NotificationLaunchDiagnostics(
+                    packageName = group.packageName,
+                    contentIntentCaptured = false,
+                    creatorPackage = null,
+                    isActivityIntent = null,
+                    invocationSource = source,
+                    contextKind = contextKind,
+                    balMode = balMode,
+                    outcome = "MISSING_INTENT",
+                    androidBlockedStatus = "Notification did not provide a live contentIntent."
+                )
+            )
+            return OpenNotificationResult.MissingIntent
+        }
+
+        val intent = entry.second
+        val creatorPkg = runCatching { intent.creatorPackage }.getOrNull()
+        val isActivity = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching { intent.isActivity }.getOrNull()
+        } else {
+            null
+        }
+
+        val effectiveActivity = activityContext?.takeIf { isUsableActivity(it) }
+        val result = pendingIntentSender(intent, effectiveActivity, balMode)
+
+        val (outcome, exceptionClass, blockedStatus) = when (result) {
+            OpenNotificationResult.Opened -> Triple(
+                "SENT_NO_EXCEPTION",
+                null,
+                if (effectiveActivity != null) {
+                    "Dispatched from visible Activity; Android 16 does not throw on silent BAL denial."
+                } else {
+                    "Dispatched from overlay/background context; Android 16 may silently block BAL if creator/sender rules deny it."
+                }
+            )
+            OpenNotificationResult.MissingIntent -> Triple(
+                "MISSING_INTENT",
+                null,
+                "Original contentIntent missing."
+            )
+            OpenNotificationResult.CanceledIntent -> Triple(
+                "CANCELED_INTENT",
+                "PendingIntent.CanceledException",
+                "Original PendingIntent expired or was canceled by creator app."
+            )
+            is OpenNotificationResult.LaunchFailed -> Triple(
+                "LAUNCH_FAILED",
+                result.reason,
+                if (result.reason.contains("SecurityException", ignoreCase = true)) {
+                    "Blocked by Android security / BAL policy (${result.reason})."
+                } else {
+                    "Launch failed (${result.reason})."
+                }
+            )
+        }
+
+        recordLaunchDiagnostics(
+            NotificationLaunchDiagnostics(
+                packageName = group.packageName,
+                contentIntentCaptured = true,
+                creatorPackage = creatorPkg,
+                isActivityIntent = isActivity,
+                invocationSource = source,
+                contextKind = contextKind,
+                balMode = balMode,
+                outcome = outcome,
+                exceptionClass = exceptionClass,
+                androidBlockedStatus = blockedStatus
+            )
+        )
+
         if (result is OpenNotificationResult.CanceledIntent) {
             pendingIntentsByRawKey.remove(entry.first)
             val updatedGroup = _groups.value.firstOrNull { it.conversationKey == conversationKey }
@@ -209,6 +334,17 @@ class NotificationIntelligenceRepository(
         val group = _groups.value.firstOrNull { it.conversationKey == conversationKey } ?: return
         if (group.hasRedactedContent || !_preferences.value.summarizationEnabled) return
         scheduleOnDeviceSummary(group)
+    }
+
+    private fun recordLaunchDiagnostics(diag: NotificationLaunchDiagnostics) {
+        _lastLaunchDiagnostics.value = diag
+        PrivacyLogger.i(
+            TAG,
+            "open pkg=${diag.packageName} captured=${diag.contentIntentCaptured} " +
+                "creator=${diag.creatorPackage ?: "none"} isActivity=${diag.isActivityIntent} " +
+                "src=${diag.invocationSource.name} ctx=${diag.contextKind} " +
+                "bal=${diag.balMode.name} outcome=${diag.outcome} err=${diag.exceptionClass ?: "none"}"
+        )
     }
 
     private fun scheduleOnDeviceSummary(group: NotificationConversationGroup) {
@@ -353,21 +489,78 @@ class NotificationIntelligenceRepository(
     }
 
     companion object {
+        private const val TAG = "NotifRepo"
+
+        internal fun isUsableActivity(activity: Activity?): Boolean =
+            activity != null && !activity.isFinishing && !activity.isDestroyed
+
+        internal fun contextKindLabel(activity: Activity?, source: NotificationOpenSource): String = when {
+            isUsableActivity(activity) -> "ACTIVITY_VISIBLE"
+            source == NotificationOpenSource.OVERLAY_EXPANDED_TAP ||
+                source == NotificationOpenSource.OVERLAY_LONG_PRESS -> "APPLICATION_OVERLAY"
+            else -> "APPLICATION_CONTEXT"
+        }
+
+        /**
+         * Selects the documented Android BAL mode for the sender context:
+         * - Visible Activity (API 36+): strict `MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE`.
+         * - Non-Activity overlay tap (API 36+, `SYSTEM_ALERT_WINDOW` granted): `MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS`
+         *   so Android 16 does not silently drop user-initiated overlay launches when no PixelPulse Activity is visible.
+         * - API 34-35: `MODE_BACKGROUND_ACTIVITY_START_ALLOWED`.
+         */
+        internal fun selectBalMode(
+            sdkInt: Int,
+            hasVisibleActivity: Boolean,
+            hasOverlayPermission: Boolean
+        ): PendingIntentBalMode = when {
+            sdkInt >= 36 -> {
+                if (hasVisibleActivity) {
+                    PendingIntentBalMode.ALLOW_IF_VISIBLE
+                } else if (hasOverlayPermission) {
+                    PendingIntentBalMode.ALLOW_ALWAYS
+                } else {
+                    PendingIntentBalMode.ALLOW_IF_VISIBLE
+                }
+            }
+            sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> PendingIntentBalMode.ALLOWED_LEGACY
+            else -> PendingIntentBalMode.NONE_PRE_API_34
+        }
+
         internal fun sendPendingIntentSafely(
-            context: Context,
-            intent: PendingIntent
+            senderContext: Context,
+            intent: PendingIntent,
+            balMode: PendingIntentBalMode
         ): OpenNotificationResult = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val mode = if (Build.VERSION.SDK_INT >= 36) {
-                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
-                } else {
-                    @Suppress("DEPRECATION")
-                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                val rawMode = when (balMode) {
+                    PendingIntentBalMode.ALLOW_IF_VISIBLE ->
+                        if (Build.VERSION.SDK_INT >= 36) {
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
+                        } else {
+                            @Suppress("DEPRECATION")
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        }
+                    PendingIntentBalMode.ALLOW_ALWAYS ->
+                        if (Build.VERSION.SDK_INT >= 36) {
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
+                        } else {
+                            @Suppress("DEPRECATION")
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        }
+                    PendingIntentBalMode.ALLOWED_LEGACY -> {
+                        @Suppress("DEPRECATION")
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    }
+                    PendingIntentBalMode.NONE_PRE_API_34 -> null
                 }
-                val options = ActivityOptions.makeBasic()
-                    .setPendingIntentBackgroundActivityStartMode(mode)
-                    .toBundle()
-                intent.send(context, 0, null, null, null, null, options)
+                val options = if (rawMode != null) {
+                    ActivityOptions.makeBasic()
+                        .setPendingIntentBackgroundActivityStartMode(rawMode)
+                        .toBundle()
+                } else {
+                    null
+                }
+                intent.send(senderContext, 0, null, null, null, null, options)
             } else {
                 intent.send()
             }

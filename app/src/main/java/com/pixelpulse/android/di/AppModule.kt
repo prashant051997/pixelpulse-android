@@ -15,6 +15,7 @@ import com.pixelpulse.android.intelligence.MlKitGeminiNanoProvider
 import com.pixelpulse.android.intelligence.MlKitGeminiNanoSummarizer
 import com.pixelpulse.android.intelligence.OnDeviceSummarizationEngine
 import com.pixelpulse.android.intelligence.OptionalGeminiCloudProvider
+import com.pixelpulse.android.island.ActiveMediaSessionMonitor
 import com.pixelpulse.android.island.AppearancePreferencesStore
 import com.pixelpulse.android.island.DataStoreAppearancePreferencesStore
 import com.pixelpulse.android.island.DataStoreNotificationPreferencesStore
@@ -115,5 +116,15 @@ object AppModule {
         eventRouter = eventRouter,
         summarizationEngine = summarizationEngine,
         preferencesStore = preferencesStore
+    )
+
+    @Provides
+    @Singleton
+    fun provideActiveMediaSessionMonitor(
+        @ApplicationContext context: Context,
+        eventRouter: EventRouter
+    ): ActiveMediaSessionMonitor = ActiveMediaSessionMonitor(
+        context = context,
+        eventRouter = eventRouter
     )
 }

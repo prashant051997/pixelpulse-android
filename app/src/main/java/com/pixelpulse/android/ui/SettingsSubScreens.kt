@@ -564,11 +564,14 @@ fun DeveloperToolsScreen(
     onToggleFeatureFlag: (FeatureId, Boolean) -> Unit,
     onCopyCameraDiagnostics: () -> Unit,
     onRefreshCameraDiagnostics: () -> Unit,
+    onCopyNotificationDiagnostics: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val diagnosticsText = state.overlayState.diagnostics?.formatPlainText()
         ?: "Diagnostics unavailable — tap Refresh."
+    val notifDiagnosticsText = state.lastNotificationLaunchDiagnostics?.formatPlainText()
+        ?: "No notification open attempts yet. Tap a notification card, Open button, or overlay notification to record diagnostics (never logs message text)."
 
     LazyColumn(
         modifier = modifier
@@ -584,6 +587,43 @@ fun DeveloperToolsScreen(
                 }
                 Text("Developer tools", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
                 TextButton(onClick = onClearAllEvents) { Text("Clear") }
+            }
+        }
+
+        // Privacy-safe notification PendingIntent launch diagnostics
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Notification launch diagnostics",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = PixelPulseThemeDefaults.semanticColors.info
+                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest
+                    ) {
+                        Text(
+                            text = notifDiagnosticsText,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                    Button(
+                        onClick = onCopyNotificationDiagnostics,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("COPY NOTIFICATION LAUNCH DIAGNOSTICS")
+                    }
+                }
             }
         }
 

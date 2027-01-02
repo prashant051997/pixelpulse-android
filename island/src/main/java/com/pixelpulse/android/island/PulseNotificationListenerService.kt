@@ -28,6 +28,7 @@ class PulseNotificationListenerService : NotificationListenerService() {
         super.onListenerConnected()
         activeServiceRef = WeakReference(this)
         listenerBridge?.setListenerConnected(true)
+        mediaMonitorBridge?.startIfPermitted()
     }
 
     override fun onListenerDisconnected() {
@@ -35,6 +36,7 @@ class PulseNotificationListenerService : NotificationListenerService() {
             activeServiceRef = null
         }
         listenerBridge?.setListenerConnected(false)
+        mediaMonitorBridge?.stop()
         super.onListenerDisconnected()
     }
 
@@ -42,6 +44,7 @@ class PulseNotificationListenerService : NotificationListenerService() {
         if (activeServiceRef?.get() === this) {
             activeServiceRef = null
         }
+        mediaMonitorBridge?.stop()
         super.onDestroy()
     }
 
@@ -162,10 +165,17 @@ class PulseNotificationListenerService : NotificationListenerService() {
         private var listenerBridge: NotificationIntelligenceRepository? = null
 
         @Volatile
+        private var mediaMonitorBridge: ActiveMediaSessionMonitor? = null
+
+        @Volatile
         private var activeServiceRef: WeakReference<PulseNotificationListenerService>? = null
 
         fun bind(repository: NotificationIntelligenceRepository) {
             listenerBridge = repository
+        }
+
+        fun bindMediaMonitor(monitor: ActiveMediaSessionMonitor) {
+            mediaMonitorBridge = monitor
         }
 
         /**

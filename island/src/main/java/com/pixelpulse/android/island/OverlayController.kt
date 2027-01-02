@@ -29,6 +29,7 @@ import com.pixelpulse.android.core.layout.CutoutRect
 import com.pixelpulse.android.core.layout.OverlayIslandMode
 import com.pixelpulse.android.core.layout.OverlayPlacement
 import com.pixelpulse.android.core.logging.PrivacyLogger
+import com.pixelpulse.android.core.notifications.NotificationOpenSource
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -63,7 +64,10 @@ data class OverlayRuntimeState(
 interface OverlayInteractionCallbacks {
     fun onSetExpanded(expanded: Boolean) {}
     fun onDismissEvent(eventId: String) {}
-    fun onOpenNotification(conversationKey: String) {}
+    fun onOpenNotification(
+        conversationKey: String,
+        source: NotificationOpenSource = NotificationOpenSource.OVERLAY_EXPANDED_TAP
+    ) {}
     fun onOpenApp() {}
 }
 
@@ -683,7 +687,10 @@ class OverlayController(
                 val notif = lastEvent as? PulseEvent.Notification
                 val key = notif?.conversationKey
                 if (key != null) {
-                    interactionCallbacks.onOpenNotification(key)
+                    interactionCallbacks.onOpenNotification(
+                        conversationKey = key,
+                        source = NotificationOpenSource.OVERLAY_LONG_PRESS
+                    )
                 } else {
                     interactionCallbacks.onOpenApp()
                 }
@@ -775,8 +782,8 @@ class OverlayController(
                 null -> ""
                 else -> event.subtitle
             }
-            // In expanded real-notification mode, tapping the notification content opens the
-            // originating app via its contentIntent instead of silently collapsing.
+            // In expanded real-notification mode, widen the text tap target so tapping anywhere
+            // on the notification title/body invokes the original contentIntent directly.
             val openClickListener: View.OnClickListener? =
                 if (mode == OverlayIslandMode.EXPANDED &&
                     event is PulseEvent.Notification &&
@@ -788,15 +795,31 @@ class OverlayController(
                         if (currentAppearance.hapticsEnabled) {
                             it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                         }
-                        interactionCallbacks.onOpenNotification(key)
+                        interactionCallbacks.onOpenNotification(
+                            conversationKey = key,
+                            source = NotificationOpenSource.OVERLAY_EXPANDED_TAP
+                        )
                     }
                 } else {
                     null
                 }
-            titleView?.setOnClickListener(openClickListener)
-            titleView?.isClickable = openClickListener != null
-            subtitleView?.setOnClickListener(openClickListener)
-            subtitleView?.isClickable = openClickListener != null
+            val textWidth = if (openClickListener != null) {
+                LinearLayout.LayoutParams.MATCH_PARENT
+            } else {
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            }
+            titleView?.apply {
+                layoutParams = LinearLayout.LayoutParams(textWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
+                gravity = if (openClickListener != null) Gravity.CENTER_HORIZONTAL else Gravity.START
+                setOnClickListener(openClickListener)
+                isClickable = openClickListener != null
+            }
+            subtitleView?.apply {
+                layoutParams = LinearLayout.LayoutParams(textWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
+                gravity = if (openClickListener != null) Gravity.CENTER_HORIZONTAL else Gravity.START
+                setOnClickListener(openClickListener)
+                isClickable = openClickListener != null
+            }
             view.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = placement.cornerRadiusPx

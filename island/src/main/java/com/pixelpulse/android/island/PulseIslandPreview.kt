@@ -39,6 +39,8 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,6 +64,7 @@ import com.pixelpulse.android.core.appearance.AppearancePreferences
 import com.pixelpulse.android.core.appearance.IslandAnimationStyle
 import com.pixelpulse.android.core.appearance.IslandSurfaceStyle
 import com.pixelpulse.android.core.events.PulseEvent
+import com.pixelpulse.android.core.media.MediaControlAction
 import com.pixelpulse.android.core.theme.PixelPulseColors
 
 /**
@@ -79,7 +82,8 @@ fun PulseIslandPreviewCard(
     appearance: AppearancePreferences = AppearancePreferences(),
     showSimulatedBadge: Boolean = true,
     helperText: String? = null,
-    onOpenNotification: ((String) -> Unit)? = null
+    onOpenNotification: ((String) -> Unit)? = null,
+    onMediaControl: ((MediaControlAction) -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
 
@@ -197,6 +201,12 @@ fun PulseIslandPreviewCard(
                                     { key ->
                                         triggerHaptic()
                                         callback(key)
+                                    }
+                                },
+                                onMediaControl = onMediaControl?.let { callback ->
+                                    { action ->
+                                        triggerHaptic()
+                                        callback(action)
                                     }
                                 }
                             )
@@ -367,7 +377,8 @@ private fun ExpandedIslandSurface(
     appearance: AppearancePreferences,
     onCollapse: () -> Unit,
     onDismissEvent: (String) -> Unit,
-    onOpenNotification: ((String) -> Unit)? = null
+    onOpenNotification: ((String) -> Unit)? = null,
+    onMediaControl: ((MediaControlAction) -> Unit)? = null
 ) {
     val accent = eventAccentColor(event)
     val (surfaceColor, borderColor) = pillColors(appearance.surfaceStyle, accent)
@@ -472,14 +483,54 @@ private fun ExpandedIslandSurface(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = if (event.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        if (event.source == com.pixelpulse.android.core.events.PulseEventSource.SYSTEM_PUBLIC_API &&
+                            onMediaControl != null
+                        ) {
+                            if (event.canSkipPrevious) {
+                                IconButton(onClick = { onMediaControl(MediaControlAction.PREVIOUS) }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SkipPrevious,
+                                        contentDescription = "Previous",
+                                        tint = PixelPulseColors.OnAmoled
+                                    )
+                                }
+                            }
+                            if (event.isPlaying && event.canPause) {
+                                IconButton(onClick = { onMediaControl(MediaControlAction.PAUSE) }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Pause,
+                                        contentDescription = "Pause",
+                                        tint = accent
+                                    )
+                                }
+                            } else if (!event.isPlaying && event.canPlay) {
+                                IconButton(onClick = { onMediaControl(MediaControlAction.PLAY) }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "Play",
+                                        tint = accent
+                                    )
+                                }
+                            }
+                            if (event.canSkipNext) {
+                                IconButton(onClick = { onMediaControl(MediaControlAction.NEXT) }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SkipNext,
+                                        contentDescription = "Next",
+                                        tint = PixelPulseColors.OnAmoled
+                                    )
+                                }
+                            }
+                        } else {
+                            Icon(
+                                imageVector = if (event.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         LinearProgressIndicator(
                             progress = { event.progressFraction.coerceIn(0f, 1f) },
                             modifier = Modifier

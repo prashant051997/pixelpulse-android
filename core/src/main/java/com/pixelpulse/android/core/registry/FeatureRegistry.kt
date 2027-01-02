@@ -149,12 +149,14 @@ object FeatureRegistry {
         FeatureDescriptor(
             id = FeatureId.MEDIA,
             title = "Media Sessions",
-            description = "Simulated in Phase 1 Test Lab. Public MediaSessionManager integration deferred.",
-            gradleModule = null,
-            status = FeatureStatus.SIMULATED,
+            description = "Tracks active playback sessions (including YouTube) via public MediaSessionManager APIs with supported transport controls.",
+            gradleModule = ":island",
+            status = FeatureStatus.ACTIVE,
             milestone = FeatureMilestone.PHASE_2,
             defaultEnabled = true,
-            userToggleable = true
+            userToggleable = true,
+            requiresPermissionNote = "Requires Notification Access to observe active media sessions.",
+            privacySensitive = true
         ),
         FeatureDescriptor(
             id = FeatureId.TOOLS,

@@ -70,6 +70,55 @@ data class DismissNotificationResult(
         get() = attemptedSystemCount > 0 && cancelledSystemCount > 0
 }
 
+enum class NotificationOpenSource(val label: String) {
+    FEATURES_CARD("Features card"),
+    FEATURES_OPEN_BUTTON("Features Open button"),
+    HOME_EXPANDED_ISLAND("Home expanded island"),
+    OVERLAY_EXPANDED_TAP("Overlay expanded tap"),
+    OVERLAY_LONG_PRESS("Overlay long press"),
+    OTHER("Other")
+}
+
+enum class PendingIntentBalMode(val label: String) {
+    ALLOW_IF_VISIBLE("MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE (API 36+)"),
+    ALLOW_ALWAYS("MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS (API 36+ overlay)"),
+    ALLOWED_LEGACY("MODE_BACKGROUND_ACTIVITY_START_ALLOWED (API 34-35)"),
+    NONE_PRE_API_34("None (API < 34)")
+}
+
+/**
+ * Privacy-safe diagnostics for notification PendingIntent launches.
+ * Never stores title, sender, message body, or conversation contents.
+ */
+data class NotificationLaunchDiagnostics(
+    val packageName: String,
+    val contentIntentCaptured: Boolean,
+    val creatorPackage: String?,
+    val isActivityIntent: Boolean?,
+    val invocationSource: NotificationOpenSource,
+    val contextKind: String,
+    val balMode: PendingIntentBalMode,
+    val outcome: String,
+    val exceptionClass: String? = null,
+    val androidBlockedStatus: String,
+    val timestampMillis: Long = System.currentTimeMillis()
+) {
+    fun formatPlainText(): String = buildString {
+        appendLine("PixelPulse Last Notification Launch Diagnostics")
+        appendLine("===============================================")
+        appendLine("- Notification package: $packageName")
+        appendLine("- contentIntent captured: $contentIntentCaptured")
+        appendLine("- PendingIntent creator package: ${creatorPackage ?: "unavailable"}")
+        appendLine("- Is activity PendingIntent: ${isActivityIntent?.toString() ?: "unknown (API < 31)"}")
+        appendLine("- Invoked from: ${invocationSource.label}")
+        appendLine("- Sender context: $contextKind")
+        appendLine("- BAL mode: ${balMode.label}")
+        appendLine("- Send outcome: $outcome")
+        appendLine("- Exception class: ${exceptionClass ?: "none"}")
+        appendLine("- Launch block status: $androidBlockedStatus")
+    }.trimEnd()
+}
+
 data class NotificationConversationGroup(
     val conversationKey: String,
     val packageName: String,

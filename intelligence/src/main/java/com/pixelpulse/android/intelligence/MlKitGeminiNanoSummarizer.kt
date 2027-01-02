@@ -51,10 +51,8 @@ class MlKitGeminiNanoSummarizer(
         checkMutex.withLock {
             val previous = _capability.value
             val key = Triple(SupportedSummaryLanguage.ENGLISH, 1, true)
-            _capability.value = NanoCapabilityStatus(
-                state = NanoCapabilityState.CHECKING,
-                detail = "Checking on-device Gemini Nano support via AICore."
-            )
+            // Preserve the previous capability result during refresh so the Home screen can
+            // display a progress indicator while keeping the last known status visible.
             val status = try {
                 val client = getOrCreateClient(
                     language = key.first,

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pixelpulse.android.PixelPulseUiState
 import com.pixelpulse.android.core.events.PulseEventSource
+import com.pixelpulse.android.core.media.MediaControlAction
 import com.pixelpulse.android.core.theme.PixelPulseThemeDefaults
 import com.pixelpulse.android.island.OverlayActivationState
 import com.pixelpulse.android.island.PulseIslandPreviewCard
@@ -48,6 +50,7 @@ fun HomeScreen(
     onToggleIslandExpanded: () -> Unit,
     onDismissEvent: (String) -> Unit,
     onOpenNotification: (String) -> Unit,
+    onMediaControl: (MediaControlAction) -> Unit,
     onCheckLocalAi: () -> Unit,
     onOpenIsland: () -> Unit,
     onOpenFeatures: () -> Unit,
@@ -94,10 +97,11 @@ fun HomeScreen(
                 onToggleExpanded = onToggleIslandExpanded,
                 onDismissEvent = onDismissEvent,
                 onOpenNotification = onOpenNotification,
+                onMediaControl = onMediaControl,
                 appearance = state.appearance,
                 showSimulatedBadge = state.routingState.activeEvent?.source != PulseEventSource.SYSTEM_PUBLIC_API,
                 helperText = if (state.routingState.activeEvent?.source == PulseEventSource.SYSTEM_PUBLIC_API) {
-                    "Tap to expand or open the originating app"
+                    "Tap to expand, control playback, or open the originating app"
                 } else {
                     "Tap the island to try expanding it"
                 }
@@ -221,15 +225,29 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 54.dp, end = 12.dp, bottom = 6.dp),
-                        horizontalArrangement = Arrangement.Start
+                            .padding(start = 54.dp, end = 16.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        TextButton(
-                            onClick = onCheckLocalAi,
-                            enabled = !state.isCheckingLocalAi,
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Text(if (state.isCheckingLocalAi) "Checking…" else "Check availability")
+                        if (state.isCheckingLocalAi) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Text(
+                                text = "Checking Gemini Nano availability…",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            TextButton(
+                                onClick = onCheckLocalAi,
+                                enabled = true,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("Check availability")
+                            }
                         }
                     }
                     RowDivider()

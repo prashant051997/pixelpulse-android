@@ -193,7 +193,14 @@ class MainActivity : ComponentActivity() {
                                 onTurnOffOverlay = { viewModel.setOverlayMasterSwitch(false) },
                                 onToggleIslandExpanded = viewModel::toggleIslandExpanded,
                                 onDismissEvent = viewModel::dismissEvent,
-                                onOpenNotification = viewModel::openOriginalNotification,
+                                onOpenNotification = { key ->
+                                    viewModel.openOriginalNotification(
+                                        conversationKey = key,
+                                        source = com.pixelpulse.android.core.notifications.NotificationOpenSource.HOME_EXPANDED_ISLAND,
+                                        activityContext = this@MainActivity
+                                    )
+                                },
+                                onMediaControl = viewModel::sendMediaControl,
                                 onCheckLocalAi = { viewModel.checkLocalAiAvailability(force = true) },
                                 onOpenIsland = {
                                     navController.navigate(PulseTab.ISLAND.route) { launchSingleTop = true }
@@ -229,7 +236,13 @@ class MainActivity : ComponentActivity() {
                                     viewModel.updateNotificationPreferences { it.copy(hideSilentNotifications = hide) }
                                 },
                                 onTogglePackageExclusion = viewModel::togglePackageExclusion,
-                                onOpenOriginalNotification = viewModel::openOriginalNotification,
+                                onOpenOriginalNotification = { key, source ->
+                                    viewModel.openOriginalNotification(
+                                        conversationKey = key,
+                                        source = source,
+                                        activityContext = this@MainActivity
+                                    )
+                                },
                                 onDismissNotificationGroup = viewModel::dismissNotificationGroup,
                                 onOpenNotificationAccess = viewModel::openNotificationAccessSettings,
                                 onOpenIslandPreset = { preset ->
@@ -349,6 +362,7 @@ class MainActivity : ComponentActivity() {
                                 onToggleFeatureFlag = viewModel::toggleFeatureFlag,
                                 onCopyCameraDiagnostics = { viewModel.copyCameraDiagnostics() },
                                 onRefreshCameraDiagnostics = viewModel::refreshCameraDiagnostics,
+                                onCopyNotificationDiagnostics = { viewModel.copyNotificationLaunchDiagnostics() },
                                 onBack = { navController.popBackStack() }
                             )
                         }

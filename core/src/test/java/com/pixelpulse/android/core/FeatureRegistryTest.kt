@@ -25,8 +25,8 @@ class FeatureRegistryTest {
             setOf(":core", ":island", ":intelligence", ":automation", ":settings"),
             activeModules
         )
-        assertEquals(6, FeatureRegistry.activeModules().size)
-        assertEquals(10, FeatureRegistry.deferredAreas().size)
+        assertEquals(7, FeatureRegistry.activeModules().size)
+        assertEquals(9, FeatureRegistry.deferredAreas().size)
     }
 
     @Test

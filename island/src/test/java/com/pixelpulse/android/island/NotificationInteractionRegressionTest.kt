@@ -7,7 +7,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.pixelpulse.android.core.events.EventRouter
 import com.pixelpulse.android.core.notifications.CapturedNotification
 import com.pixelpulse.android.core.notifications.NotificationPrivacyPreferences
+import com.pixelpulse.android.core.notifications.NotificationOpenSource
 import com.pixelpulse.android.core.notifications.OpenNotificationResult
+import com.pixelpulse.android.core.notifications.PendingIntentBalMode
 import com.pixelpulse.android.intelligence.NanoCapabilityState
 import com.pixelpulse.android.intelligence.NanoCapabilityStatus
 import com.pixelpulse.android.intelligence.NotificationSummaryRequest
@@ -28,8 +30,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Regression tests for Bug 2: Notification taps doing nothing, missing/canceled PendingIntents,
- * system dismissal via NotificationListenerService, and redacted notifications.
+ * Regression tests for Bug 2: Notification taps doing nothing, WhatsApp group summary wiping
+ * valid PendingIntents, API 36 BAL mode selection, missing/canceled PendingIntents,
+ * system dismissal via NotificationListenerService, and privacy-safe launch diagnostics.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -74,20 +77,23 @@ class NotificationInteractionRegressionTest {
         )
 
     private fun sampleNotification(
-        key: String = "0|com.example.chat|10|null|1000",
+        key: String = "0|com.whatsapp|10|null|1000",
+        pkg: String = "com.whatsapp",
         conversationId: String = "conv-1",
-        text: String = "Hey there!",
+        text: String = "Secret private message body",
         redacted: Boolean = false,
+        groupSummary: Boolean = false,
         timestamp: Long = 1000L
     ) = CapturedNotification(
         notificationKey = key,
-        packageName = "com.example.chat",
-        appName = "Chat",
+        packageName = pkg,
+        appName = "WhatsApp",
         conversationId = conversationId,
-        conversationTitle = "Alex",
-        sender = "Alex",
+        conversationTitle = "Private Group Name",
+        sender = "Private Sender Name",
         text = text,
         timestampMillis = timestamp,
+        isGroupSummary = groupSummary,
         isSensitiveRedacted = redacted,
         hasOriginalAction = true
     )
@@ -103,7 +109,8 @@ class NotificationInteractionRegressionTest {
             summarizationEngine = FakeNanoEngine(),
             preferencesStore = FakePrefsStore(NotificationPrivacyPreferences(enabled = true, summarizationEnabled = false)),
             notificationAccessChecker = { true },
-            pendingIntentSender = { intent ->
+            overlayPermissionChecker = { true },
+            pendingIntentSender = { intent, _, _ ->
                 sentIntents.add(intent)
                 OpenNotificationResult.Opened
             }
@@ -117,9 +124,116 @@ class NotificationInteractionRegressionTest {
         val group = repo.groups.value.single()
         assertTrue(group.hasOriginalAction)
 
-        val result = repo.openOriginalNotification(group.conversationKey)
+        val result = repo.openOriginalNotification(group.conversationKey, NotificationOpenSource.FEATURES_OPEN_BUTTON)
         assertEquals(OpenNotificationResult.Opened, result)
         assertEquals(1, sentIntents.size)
+
+        val diag = requireNotNull(repo.lastLaunchDiagnostics.value)
+        assertEquals("com.whatsapp", diag.packageName)
+        assertTrue(diag.contentIntentCaptured)
+        assertEquals(NotificationOpenSource.FEATURES_OPEN_BUTTON, diag.invocationSource)
+        assertEquals("SENT_NO_EXCEPTION", diag.outcome)
+        val formatted = diag.formatPlainText()
+        assertFalse("Diagnostics must never contain message body", formatted.contains("Secret private message body"))
+        assertFalse("Diagnostics must never contain sender name", formatted.contains("Private Sender Name"))
+        assertFalse("Diagnostics must never contain group title", formatted.contains("Private Group Name"))
+    }
+
+    @Test
+    fun whatsappGroupSummaryWithoutIntentDoesNotWipeValidConversationIntent() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val eventRouter = EventRouter()
+        val sentIntents = mutableListOf<PendingIntent>()
+        val repo = NotificationIntelligenceRepository(
+            context = context,
+            eventRouter = eventRouter,
+            summarizationEngine = FakeNanoEngine(),
+            preferencesStore = FakePrefsStore(NotificationPrivacyPreferences(enabled = true, summarizationEnabled = false)),
+            notificationAccessChecker = { true },
+            pendingIntentSender = { intent, _, _ ->
+                sentIntents.add(intent)
+                OpenNotificationResult.Opened
+            }
+        )
+        awaitEnabled(repo)
+
+        val validPi = samplePendingIntent(context, 10)
+        // Real WhatsApp message notification with valid deep-link PendingIntent.
+        repo.onNotificationPosted(sampleNotification(key = "0|com.whatsapp|10|grp|1000"), validPi)
+        // Subsequent WhatsApp group-summary notification sharing same raw key with null contentIntent.
+        repo.onNotificationPosted(
+            sampleNotification(key = "0|com.whatsapp|10|grp|1000", groupSummary = true, timestamp = 1500L),
+            contentIntent = null
+        )
+
+        val group = repo.groups.value.single()
+        assertTrue("Group summary must never wipe valid PendingIntent", group.hasOriginalAction)
+        assertEquals(OpenNotificationResult.Opened, repo.openOriginalNotification(group.conversationKey, NotificationOpenSource.FEATURES_CARD))
+        assertEquals(1, sentIntents.size)
+        assertEquals(validPi, sentIntents.single())
+    }
+
+    @Test
+    fun selectBalModeHandlesApi36ActivityVsOverlayAndLegacySdks() {
+        assertEquals(
+            PendingIntentBalMode.ALLOW_IF_VISIBLE,
+            NotificationIntelligenceRepository.selectBalMode(
+                sdkInt = 36,
+                hasVisibleActivity = true,
+                hasOverlayPermission = true
+            )
+        )
+        assertEquals(
+            PendingIntentBalMode.ALLOW_ALWAYS,
+            NotificationIntelligenceRepository.selectBalMode(
+                sdkInt = 36,
+                hasVisibleActivity = false,
+                hasOverlayPermission = true
+            )
+        )
+        assertEquals(
+            PendingIntentBalMode.ALLOWED_LEGACY,
+            NotificationIntelligenceRepository.selectBalMode(
+                sdkInt = 35,
+                hasVisibleActivity = false,
+                hasOverlayPermission = true
+            )
+        )
+        assertEquals(
+            PendingIntentBalMode.NONE_PRE_API_34,
+            NotificationIntelligenceRepository.selectBalMode(
+                sdkInt = 33,
+                hasVisibleActivity = false,
+                hasOverlayPermission = false
+            )
+        )
+    }
+
+    @Test
+    fun securityExceptionRecordsBlockedLaunchStatusHonestly() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val eventRouter = EventRouter()
+        val repo = NotificationIntelligenceRepository(
+            context = context,
+            eventRouter = eventRouter,
+            summarizationEngine = FakeNanoEngine(),
+            preferencesStore = FakePrefsStore(NotificationPrivacyPreferences(enabled = true, summarizationEnabled = false)),
+            notificationAccessChecker = { true },
+            overlayPermissionChecker = { true },
+            pendingIntentSender = { _, _, _ -> OpenNotificationResult.LaunchFailed("SecurityException") }
+        )
+        awaitEnabled(repo)
+
+        repo.onNotificationPosted(sampleNotification(), samplePendingIntent(context, 11))
+        val group = repo.groups.value.single()
+        val res = repo.openOriginalNotification(group.conversationKey, NotificationOpenSource.OVERLAY_EXPANDED_TAP)
+        assertEquals(OpenNotificationResult.LaunchFailed("SecurityException"), res)
+
+        val diag = requireNotNull(repo.lastLaunchDiagnostics.value)
+        assertEquals("LAUNCH_FAILED", diag.outcome)
+        assertEquals("SecurityException", diag.exceptionClass)
+        assertEquals("APPLICATION_OVERLAY", diag.contextKind)
+        assertTrue(diag.androidBlockedStatus.contains("Blocked", ignoreCase = true))
     }
 
     @Test
@@ -153,7 +267,7 @@ class NotificationInteractionRegressionTest {
             summarizationEngine = FakeNanoEngine(),
             preferencesStore = FakePrefsStore(NotificationPrivacyPreferences(enabled = true, summarizationEnabled = false)),
             notificationAccessChecker = { true },
-            pendingIntentSender = { OpenNotificationResult.CanceledIntent }
+            pendingIntentSender = { _, _, _ -> OpenNotificationResult.CanceledIntent }
         )
         awaitEnabled(repo)
 
@@ -214,7 +328,7 @@ class NotificationInteractionRegressionTest {
             summarizationEngine = engine,
             preferencesStore = FakePrefsStore(NotificationPrivacyPreferences(enabled = true, summarizationEnabled = true)),
             notificationAccessChecker = { true },
-            pendingIntentSender = {
+            pendingIntentSender = { _, _, _ ->
                 openCalls += 1
                 OpenNotificationResult.Opened
             }

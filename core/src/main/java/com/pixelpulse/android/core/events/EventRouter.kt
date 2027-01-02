@@ -71,7 +71,14 @@ sealed interface PulseEvent {
         val progressFraction: Float,
         override val timestampMillis: Long,
         override val priority: EventPriority = EventPriority.NORMAL,
-        override val source: PulseEventSource = PulseEventSource.SIMULATED_TEST_LAB
+        override val source: PulseEventSource = PulseEventSource.SIMULATED_TEST_LAB,
+        val packageName: String? = null,
+        val appName: String? = null,
+        val canPlay: Boolean = false,
+        val canPause: Boolean = false,
+        val canSkipNext: Boolean = false,
+        val canSkipPrevious: Boolean = false,
+        val hasSessionActivity: Boolean = false
     ) : PulseEvent {
         override val slotKey: String = "media"
         override val containsSensitiveUserText: Boolean = false

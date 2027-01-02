@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pixelpulse.android.PixelPulseUiState
 import com.pixelpulse.android.core.notifications.NotificationConversationGroup
+import com.pixelpulse.android.core.notifications.NotificationOpenSource
 import com.pixelpulse.android.core.registry.FeatureId
 import com.pixelpulse.android.core.theme.PixelPulseThemeDefaults
 
@@ -65,7 +66,7 @@ fun FeaturesScreen(
     onToggleSummaries: (Boolean) -> Unit,
     onToggleHideSilent: (Boolean) -> Unit,
     onTogglePackageExclusion: (String, Boolean) -> Unit,
-    onOpenOriginalNotification: (String) -> Unit,
+    onOpenOriginalNotification: (String, NotificationOpenSource) -> Unit,
     onDismissNotificationGroup: (String) -> Unit,
     onOpenNotificationAccess: () -> Unit,
     onOpenIslandPreset: (IslandPreviewPreset) -> Unit,
@@ -229,7 +230,12 @@ fun FeaturesScreen(
                 ) { group ->
                     NotificationGroupSummaryCard(
                         group = group,
-                        onOpenOriginal = { onOpenOriginalNotification(group.conversationKey) },
+                        onOpenFromCard = {
+                            onOpenOriginalNotification(group.conversationKey, NotificationOpenSource.FEATURES_CARD)
+                        },
+                        onOpenFromButton = {
+                            onOpenOriginalNotification(group.conversationKey, NotificationOpenSource.FEATURES_OPEN_BUTTON)
+                        },
                         onDismiss = { onDismissNotificationGroup(group.conversationKey) }
                     )
                 }
@@ -256,8 +262,16 @@ fun FeaturesScreen(
                     FeatureActionRow(
                         icon = Icons.Rounded.MusicNote,
                         accent = semantic.info,
-                        title = "Music",
-                        subtitle = "Interactive preview ready • Live playback coming later",
+                        title = "Music & video",
+                        subtitle = when {
+                            state.activeMediaSession != null -> {
+                                "${state.activeMediaSession.appName} • ${state.activeMediaSession.title}"
+                            }
+                            state.hasNotificationAccess -> {
+                                "Listening via MediaSessionManager (supports YouTube)"
+                            }
+                            else -> "Allow Notification access to detect active playback"
+                        },
                         onClick = { onOpenIslandPreset(IslandPreviewPreset.MUSIC) }
                     )
                     RowDivider()
@@ -368,7 +382,8 @@ fun FeaturesScreen(
 @Composable
 private fun NotificationGroupSummaryCard(
     group: NotificationConversationGroup,
-    onOpenOriginal: () -> Unit,
+    onOpenFromCard: () -> Unit,
+    onOpenFromButton: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val semantic = PixelPulseThemeDefaults.semanticColors
@@ -379,7 +394,7 @@ private fun NotificationGroupSummaryCard(
                 if (group.hasOriginalAction) {
                     Modifier.clickable(
                         onClickLabel = "Open ${group.appName}",
-                        onClick = onOpenOriginal
+                        onClick = onOpenFromCard
                     )
                 } else {
                     Modifier
@@ -519,7 +534,7 @@ private fun NotificationGroupSummaryCard(
                     }
                     if (group.hasOriginalAction) {
                         OutlinedButton(
-                            onClick = onOpenOriginal,
+                            onClick = onOpenFromButton,
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Icon(
