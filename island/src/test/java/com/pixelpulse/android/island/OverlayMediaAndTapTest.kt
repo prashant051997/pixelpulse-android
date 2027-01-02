@@ -280,7 +280,7 @@ class OverlayMediaAndTapTest {
         val router = EventRouter()
         val monitor = ActiveMediaSessionMonitor(appContext, router)
 
-        router.submit(sampleYouTubeEvent())
+        router.submit(sampleYouTubeEvent().copy(id = ActiveMediaSessionMonitor.LIVE_MEDIA_EVENT_ID))
         assertNotNull(router.state.value.activeEvent)
 
         monitor.stop()
