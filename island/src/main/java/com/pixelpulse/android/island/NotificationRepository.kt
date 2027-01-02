@@ -338,7 +338,7 @@ class NotificationIntelligenceRepository(
 
     private fun recordLaunchDiagnostics(diag: NotificationLaunchDiagnostics) {
         _lastLaunchDiagnostics.value = diag
-        PrivacyLogger.i(
+        PrivacyLogger.d(
             TAG,
             "open pkg=${diag.packageName} captured=${diag.contentIntentCaptured} " +
                 "creator=${diag.creatorPackage ?: "none"} isActivity=${diag.isActivityIntent} " +
