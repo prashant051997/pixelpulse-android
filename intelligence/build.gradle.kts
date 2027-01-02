@@ -25,6 +25,10 @@ android {
         warningsAsErrors = false
         abortOnError = true
     }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
