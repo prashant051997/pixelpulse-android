@@ -178,6 +178,8 @@ class PulseNotificationListenerService : NotificationListenerService() {
             mediaMonitorBridge = monitor
         }
 
+        fun isListenerConnected(): Boolean = activeServiceRef?.get() != null
+
         /**
          * Dismisses a notification via the official [NotificationListenerService.cancelNotification]
          * API when the listener is connected. Never logs notification content.

@@ -89,6 +89,8 @@ fun PulseIslandPreviewCard(
     showSimulatedBadge: Boolean = true,
     helperText: String? = null,
     mediaArtwork: Bitmap? = null,
+    transientNotificationPackage: String? = null,
+    transientNotificationAppName: String? = null,
     onOpenNotification: ((String) -> Unit)? = null,
     onOpenMediaApp: (() -> Unit)? = null,
     onMediaControl: ((MediaControlAction) -> Unit)? = null
@@ -150,7 +152,11 @@ fun PulseIslandPreviewCard(
                     contentAlignment = Alignment.TopCenter
                 ) {
                     AnimatedContent(
-                        targetState = Triple(isExpanded, activeEvent?.id, (activeEvent as? PulseEvent.Media)?.artworkVersion ?: 0L),
+                        targetState = Triple(
+                            isExpanded,
+                            activeEvent?.id,
+                            "${(activeEvent as? PulseEvent.Media)?.artworkVersion ?: 0L}|${transientNotificationPackage.orEmpty()}"
+                        ),
                         transitionSpec = {
                             when (appearance.animationStyle) {
                                 IslandAnimationStyle.MINIMAL -> {
@@ -186,6 +192,8 @@ fun PulseIslandPreviewCard(
                                 queuedCount = queuedCount,
                                 appearance = appearance,
                                 mediaArtwork = mediaArtwork,
+                                transientNotificationPackage = transientNotificationPackage,
+                                transientNotificationAppName = transientNotificationAppName,
                                 onClick = {
                                     triggerHaptic()
                                     onToggleExpanded()
@@ -253,6 +261,8 @@ private fun CompactIslandPill(
     queuedCount: Int,
     appearance: AppearancePreferences,
     mediaArtwork: Bitmap?,
+    transientNotificationPackage: String? = null,
+    transientNotificationAppName: String? = null,
     onClick: () -> Unit,
     onOpenMediaApp: (() -> Unit)? = null
 ) {
@@ -316,10 +326,10 @@ private fun CompactIslandPill(
                         .background(Color(0xFF0A0D12))
                 )
                 AppPackageIcon(
-                    packageName = event.packageName,
+                    packageName = transientNotificationPackage ?: event.packageName,
                     size = 22.dp,
-                    contentDescription = event.appName ?: "Media app",
-                    modifier = if (onOpenMediaApp != null) {
+                    contentDescription = transientNotificationAppName ?: event.appName ?: "Media app",
+                    modifier = if (onOpenMediaApp != null && transientNotificationPackage == null) {
                         Modifier.clickable(onClick = onOpenMediaApp)
                     } else {
                         Modifier

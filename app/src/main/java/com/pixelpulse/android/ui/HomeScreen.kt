@@ -98,6 +98,8 @@ fun HomeScreen(
                 onToggleExpanded = onToggleIslandExpanded,
                 onDismissEvent = onDismissEvent,
                 mediaArtwork = state.activeMediaArtwork,
+                transientNotificationPackage = state.transientNotifications.current?.packageName,
+                transientNotificationAppName = state.transientNotifications.current?.appName,
                 onOpenNotification = onOpenNotification,
                 onOpenMediaApp = onOpenMediaApp,
                 onMediaControl = onMediaControl,
@@ -210,10 +212,10 @@ fun HomeScreen(
                         icon = Icons.Rounded.Layers,
                         accent = MaterialTheme.colorScheme.primary,
                         title = "Floating island",
-                        subtitle = if (state.hasNotificationAccess && state.notificationPreferences.enabled) {
-                            "Compact icon alerts ready"
-                        } else {
-                            "Preview music, timers, charging, and alerts"
+                        subtitle = when {
+                            !state.hasNotificationAccess -> "Enable Notification access for live media & 5s app icons"
+                            state.notificationPreferences.enabled -> "5s notification icons & live media ready"
+                            else -> "Live media ready • notification icons paused"
                         },
                         onClick = onOpenIsland
                     )

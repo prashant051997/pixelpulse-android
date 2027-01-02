@@ -15,6 +15,7 @@ import com.pixelpulse.android.core.events.EventPriority
 import com.pixelpulse.android.core.events.EventRouter
 import com.pixelpulse.android.core.events.PulseEvent
 import com.pixelpulse.android.core.events.PulseEventSource
+import com.pixelpulse.android.core.island.ActiveMediaState
 import com.pixelpulse.android.core.logging.PrivacyLogger
 import com.pixelpulse.android.core.media.MediaActionFlags
 import com.pixelpulse.android.core.media.MediaControlAction
@@ -35,9 +36,11 @@ import kotlinx.coroutines.flow.update
  *
  * Uses ONLY documented public APIs backed by the user's explicit Notification Access grant:
  * - Keyed by `MediaSession.Token` so refreshed `MediaController` wrappers replace stale ones.
- * - Automatically reconnects when a session is destroyed or control dispatch finds a stale handle.
+ * - Tracks accurate `notificationAccessGranted` & `listenerConnected` states and clears stale
+ *   `PERMISSION_DENIED` diagnostics immediately when permission or listener binding is restored.
  * - Evaluates live `PlaybackState.actions` right at click time — never simulates playback success.
- * - Exposes privacy-safe [mediaDiagnostics] (zero song titles, artists, or channel names).
+ * - Exposes independent [activeMediaState] so incoming notifications NEVER pause, stop, or evict
+ *   active media sessions or playback controls.
  */
 class ActiveMediaSessionMonitor(
     private val context: Context,
@@ -62,6 +65,9 @@ class ActiveMediaSessionMonitor(
     private val _activeSession = MutableStateFlow<MediaPlaybackSnapshot?>(null)
     val activeSession: StateFlow<MediaPlaybackSnapshot?> = _activeSession.asStateFlow()
 
+    private val _activeMediaState = MutableStateFlow(ActiveMediaState())
+    val activeMediaState: StateFlow<ActiveMediaState> = _activeMediaState.asStateFlow()
+
     private val _activeArtwork = MutableStateFlow<Bitmap?>(null)
     val activeArtwork: StateFlow<Bitmap?> = _activeArtwork.asStateFlow()
 
@@ -73,10 +79,14 @@ class ActiveMediaSessionMonitor(
     }
 
     fun startIfPermitted() {
-        if (!NotificationAccessHelper.isGranted(context)) {
+        val listenerConnected = PulseNotificationListenerService.isListenerConnected()
+        val hasAccess = NotificationAccessHelper.isGranted(context) || listenerConnected
+        if (!hasAccess) {
             stop()
             _mediaDiagnostics.update {
                 it.copy(
+                    notificationAccessGranted = false,
+                    listenerConnected = false,
                     controllerConnected = false,
                     lastDispatchResult = "PERMISSION_DENIED",
                     lastFailureReason = "NOTIFICATION_ACCESS_NOT_GRANTED"
@@ -84,6 +94,19 @@ class ActiveMediaSessionMonitor(
             }
             return
         }
+
+        // Clear any stale PERMISSION_DENIED error immediately once permission/listener is active.
+        _mediaDiagnostics.update { current ->
+            val clearStalePermission = current.lastFailureReason == "NOTIFICATION_ACCESS_NOT_GRANTED" ||
+                current.lastDispatchResult == "PERMISSION_DENIED"
+            current.copy(
+                notificationAccessGranted = true,
+                listenerConnected = listenerConnected,
+                lastDispatchResult = if (clearStalePermission) "READY" else current.lastDispatchResult,
+                lastFailureReason = if (clearStalePermission) null else current.lastFailureReason
+            )
+        }
+
         val manager = mediaSessionManager ?: run {
             _mediaDiagnostics.update {
                 it.copy(
@@ -105,7 +128,10 @@ class ActiveMediaSessionMonitor(
             PrivacyLogger.w(TAG, "Unable to attach MediaSession listener: ${err.javaClass.simpleName}")
             _mediaDiagnostics.update {
                 it.copy(
+                    notificationAccessGranted = hasAccess,
+                    listenerConnected = listenerConnected,
                     controllerConnected = false,
+                    lastDispatchResult = "ATTACH_FAILED",
                     lastFailureReason = "ATTACH_FAILED:${err.javaClass.simpleName}"
                 )
             }
@@ -114,8 +140,20 @@ class ActiveMediaSessionMonitor(
     }
 
     fun refreshDiagnostics() {
-        if (NotificationAccessHelper.isGranted(context)) {
-            mediaSessionManager?.let(::reconnectSessions)
+        val listenerConnected = PulseNotificationListenerService.isListenerConnected()
+        val hasAccess = NotificationAccessHelper.isGranted(context) || listenerConnected
+        if (hasAccess) {
+            startIfPermitted()
+        } else {
+            _mediaDiagnostics.update {
+                it.copy(
+                    notificationAccessGranted = false,
+                    listenerConnected = false,
+                    controllerConnected = false,
+                    lastDispatchResult = "PERMISSION_DENIED",
+                    lastFailureReason = "NOTIFICATION_ACCESS_NOT_GRANTED"
+                )
+            }
         }
         publishBestSession()
     }
@@ -131,10 +169,13 @@ class ActiveMediaSessionMonitor(
         lastArtworkSignature = null
         _activeArtwork.value = null
         _activeSession.value = null
+        _activeMediaState.value = ActiveMediaState()
         _mediaDiagnostics.update {
             it.copy(
                 selectedPackage = null,
                 selectedAppName = null,
+                notificationAccessGranted = NotificationAccessHelper.isGranted(context),
+                listenerConnected = PulseNotificationListenerService.isListenerConnected(),
                 controllerConnected = false,
                 activeSessionCount = 0,
                 playbackStateCode = 0,
@@ -146,8 +187,24 @@ class ActiveMediaSessionMonitor(
     }
 
     fun sendControl(action: MediaControlAction): Boolean {
+        val listenerConnected = PulseNotificationListenerService.isListenerConnected()
+        val hasAccess = NotificationAccessHelper.isGranted(context) || listenerConnected
+        if (!hasAccess) {
+            _mediaDiagnostics.update {
+                it.copy(
+                    notificationAccessGranted = false,
+                    listenerConnected = false,
+                    lastClickedAction = action.name,
+                    lastDispatchResult = "PERMISSION_DENIED",
+                    lastFailureReason = "NOTIFICATION_ACCESS_NOT_GRANTED",
+                    timestampMillis = System.currentTimeMillis()
+                )
+            }
+            return false
+        }
+
         // Attempt a live reconnect if the cached controller was cleared or disconnected.
-        if (activeController == null && NotificationAccessHelper.isGranted(context)) {
+        if (activeController == null) {
             mediaSessionManager?.let(::reconnectSessions)
         }
         val controller = activeController
@@ -170,6 +227,8 @@ class ActiveMediaSessionMonitor(
             )
             _mediaDiagnostics.update {
                 it.copy(
+                    notificationAccessGranted = true,
+                    listenerConnected = listenerConnected,
                     playbackStateCode = stateCode,
                     playbackStateLabel = MediaActionFlags.stateLabel(stateCode),
                     supportedActions = MediaActionFlags.supportedActionNames(caps),
@@ -253,7 +312,6 @@ class ActiveMediaSessionMonitor(
         controllers.forEach { controller ->
             val token = controller.sessionToken
             val existing = trackedSessions[token]
-            // Replace if the framework supplied a fresh MediaController wrapper for the same token.
             if (existing != null && existing.controller === controller) {
                 return@forEach
             }
@@ -275,8 +333,7 @@ class ActiveMediaSessionMonitor(
                         runCatching { removed.controller.unregisterCallback(removed.callback) }
                     }
                     publishBestSession()
-                    // Re-query active sessions so replacement YouTube sessions reconnect immediately.
-                    if (NotificationAccessHelper.isGranted(context)) {
+                    if (NotificationAccessHelper.isGranted(context) || PulseNotificationListenerService.isListenerConnected()) {
                         mediaSessionManager?.let(::reconnectSessions)
                     }
                 }
@@ -292,6 +349,8 @@ class ActiveMediaSessionMonitor(
     }
 
     private fun publishBestSession() {
+        val listenerConnected = PulseNotificationListenerService.isListenerConnected()
+        val hasAccess = NotificationAccessHelper.isGranted(context) || listenerConnected
         val entries = trackedSessions.values.mapNotNull { tracked ->
             snapshotFrom(tracked.controller)?.let { Triple(tracked.controller, it.first, it.second) }
         }
@@ -301,10 +360,13 @@ class ActiveMediaSessionMonitor(
             lastArtworkSignature = null
             _activeArtwork.value = null
             _activeSession.value = null
+            _activeMediaState.value = ActiveMediaState()
             _mediaDiagnostics.update {
                 it.copy(
                     selectedPackage = null,
                     selectedAppName = null,
+                    notificationAccessGranted = hasAccess,
+                    listenerConnected = listenerConnected,
                     controllerConnected = false,
                     activeSessionCount = trackedSessions.size,
                     playbackStateCode = 0,
@@ -340,15 +402,23 @@ class ActiveMediaSessionMonitor(
         activeController = controller
         _activeArtwork.value = scaledArtwork
         _activeSession.value = finalSnapshot
-        _mediaDiagnostics.update {
-            it.copy(
+        _activeMediaState.value = ActiveMediaState(snapshot = finalSnapshot)
+        _mediaDiagnostics.update { current ->
+            // Clear stale PERMISSION_DENIED error once an active controller is connected and playing.
+            val clearStalePermission = current.lastFailureReason == "NOTIFICATION_ACCESS_NOT_GRANTED" ||
+                current.lastDispatchResult == "PERMISSION_DENIED"
+            current.copy(
                 selectedPackage = finalSnapshot.packageName,
                 selectedAppName = finalSnapshot.appName,
+                notificationAccessGranted = hasAccess,
+                listenerConnected = listenerConnected,
                 controllerConnected = true,
                 activeSessionCount = trackedSessions.size,
                 playbackStateCode = stateCode,
                 playbackStateLabel = MediaActionFlags.stateLabel(stateCode),
                 supportedActions = MediaActionFlags.supportedActionNames(caps),
+                lastDispatchResult = if (clearStalePermission) "READY" else current.lastDispatchResult,
+                lastFailureReason = if (clearStalePermission) null else current.lastFailureReason,
                 timestampMillis = System.currentTimeMillis()
             )
         }
@@ -392,6 +462,8 @@ class ActiveMediaSessionMonitor(
             it.copy(
                 selectedPackage = _activeSession.value?.packageName ?: it.selectedPackage,
                 selectedAppName = _activeSession.value?.appName ?: it.selectedAppName,
+                notificationAccessGranted = NotificationAccessHelper.isGranted(context),
+                listenerConnected = PulseNotificationListenerService.isListenerConnected(),
                 controllerConnected = controller != null,
                 playbackStateCode = stateCode,
                 playbackStateLabel = MediaActionFlags.stateLabel(stateCode),

@@ -29,6 +29,10 @@ import com.pixelpulse.android.core.appearance.AppearancePreferences
 import com.pixelpulse.android.core.appearance.IslandAnimationStyle
 import com.pixelpulse.android.core.appearance.IslandSurfaceStyle
 import com.pixelpulse.android.core.events.PulseEvent
+import com.pixelpulse.android.core.island.ActiveMediaState
+import com.pixelpulse.android.core.island.IslandCompactSlots
+import com.pixelpulse.android.core.island.IslandExpansionState
+import com.pixelpulse.android.core.island.TransientNotificationState
 import com.pixelpulse.android.core.layout.CameraAlignmentDiagnostics
 import com.pixelpulse.android.core.layout.CutoutAwareLayoutStrategy
 import com.pixelpulse.android.core.layout.CutoutRect
@@ -124,6 +128,11 @@ class OverlayController(
 
     private var lastEvent: PulseEvent? = null
     private var lastExpanded: Boolean = false
+    private var activeMediaState: ActiveMediaState = ActiveMediaState()
+    private var transientNotificationState: TransientNotificationState = TransientNotificationState()
+    private var expansionState: IslandExpansionState = IslandExpansionState()
+    private var dispatchDownCount: Int = 0
+    private var dispatchUpCount: Int = 0
     private var currentMediaArtwork: Bitmap? = null
     private var currentAppearance: AppearancePreferences = AppearancePreferences()
     private var sizeAnimator: ValueAnimator? = null
@@ -310,14 +319,26 @@ class OverlayController(
 
     fun updateMediaArtwork(artwork: Bitmap?) {
         currentMediaArtwork = artwork
-        if (_state.value.masterSwitchEnabled && _state.value.hasPermission && overlayView != null && lastEvent is PulseEvent.Media) {
-            attachOrUpdateOverlay(lastEvent, lastExpanded)
+        if (_state.value.masterSwitchEnabled && _state.value.hasPermission && overlayView != null && (activeMediaState.isActive || lastEvent is PulseEvent.Media)) {
+            attachOrUpdateOverlay(resolveEffectiveEvent(), lastExpanded)
         }
     }
 
-    fun updateEvent(event: PulseEvent?, isExpanded: Boolean = false) {
-        lastEvent = event
+    /**
+     * Authoritative state updater separating active media, transient 5-second notification icons,
+     * and island expansion so notifications never replace or interrupt media playback.
+     */
+    fun updateIslandStates(
+        mediaState: ActiveMediaState,
+        notificationState: TransientNotificationState,
+        isExpanded: Boolean,
+        fallbackEvent: PulseEvent? = lastEvent
+    ) {
+        activeMediaState = mediaState
+        transientNotificationState = notificationState
+        expansionState = IslandExpansionState(isExpanded = isExpanded)
         lastExpanded = isExpanded
+        lastEvent = fallbackEvent
         if (!_state.value.masterSwitchEnabled) {
             refreshDiagnostics()
             return
@@ -326,7 +347,62 @@ class OverlayController(
             refreshPermission()
             return
         }
-        attachOrUpdateOverlay(event, isExpanded)
+        attachOrUpdateOverlay(resolveEffectiveEvent(), isExpanded)
+    }
+
+    fun updateEvent(event: PulseEvent?, isExpanded: Boolean = false) {
+        lastEvent = event
+        lastExpanded = isExpanded
+        expansionState = IslandExpansionState(isExpanded = isExpanded)
+        if (!_state.value.masterSwitchEnabled) {
+            refreshDiagnostics()
+            return
+        }
+        if (!OverlayPermissionHelper.canDrawOverlays(context)) {
+            refreshPermission()
+            return
+        }
+        attachOrUpdateOverlay(resolveEffectiveEvent(), isExpanded)
+    }
+
+    private fun resolveEffectiveEvent(): PulseEvent? {
+        val snap = activeMediaState.snapshot
+        if (snap != null) {
+            return PulseEvent.Media(
+                id = ActiveMediaSessionMonitor.LIVE_MEDIA_EVENT_ID,
+                title = snap.title.ifBlank { snap.appName },
+                subtitle = snap.artist.ifBlank { snap.appName },
+                artist = snap.artist.ifBlank { snap.appName },
+                isPlaying = snap.isPlaying,
+                progressFraction = snap.progressFraction,
+                timestampMillis = snap.lastUpdatedMillis,
+                source = com.pixelpulse.android.core.events.PulseEventSource.SYSTEM_PUBLIC_API,
+                packageName = snap.packageName,
+                appName = snap.appName,
+                canPlay = snap.canPlay,
+                canPause = snap.canPause,
+                canSkipNext = snap.canSkipNext,
+                canSkipPrevious = snap.canSkipPrevious,
+                hasSessionActivity = snap.hasSessionActivity,
+                hasArtwork = snap.hasArtwork,
+                artworkVersion = snap.artworkVersion
+            )
+        }
+        val notif = transientNotificationState.current
+        if (notif != null) {
+            return PulseEvent.Notification(
+                id = "ntf-${notif.conversationKey}",
+                appName = notif.appName,
+                title = notif.appName,
+                subtitle = "",
+                previewRedacted = true,
+                timestampMillis = notif.shownAtMillis,
+                source = com.pixelpulse.android.core.events.PulseEventSource.SYSTEM_PUBLIC_API,
+                packageName = notif.packageName,
+                conversationKey = notif.conversationKey
+            )
+        }
+        return lastEvent
     }
 
     fun stopCleanly() {
@@ -363,7 +439,14 @@ class OverlayController(
         stateUpdated: Boolean = false,
         windowManagerUpdated: Boolean = false
     ) {
-        val mode = CutoutAwareLayoutStrategy.resolveMode(lastEvent != null, lastExpanded)
+        val effective = resolveEffectiveEvent()
+        val mode = CutoutAwareLayoutStrategy.resolveMode(effective != null, lastExpanded)
+        val view = overlayView
+        val params = view?.layoutParams as? WindowManager.LayoutParams
+        val boundsLabel = if (params != null) {
+            "[${params.x}, ${params.y} - ${params.x + params.width}, ${params.y + params.height}] (${params.width}x${params.height}px)"
+        } else null
+        val flagsHex = params?.let { "0x${it.flags.toString(16)}" }
         val diag = IslandTapDiagnostics(
             tapReceived = actionDownReceived || actionUpReceived || tapRecognized,
             targetResolved = targetResolved,
@@ -377,12 +460,17 @@ class OverlayController(
             callbackInvoked = callbackInvoked,
             stateUpdated = stateUpdated,
             windowManagerUpdated = windowManagerUpdated,
-            islandMode = mode.label
+            islandMode = mode.label,
+            windowAttached = view != null && _state.value.isOverlayShowing,
+            windowBoundsLabel = boundsLabel,
+            windowFlagsHex = flagsHex,
+            dispatchDownCount = dispatchDownCount,
+            dispatchUpCount = dispatchUpCount
         )
         _lastTapDiagnostics.value = diag
         PrivacyLogger.d(
             TAG,
-            "tap stage=$touchEventStage mode=${mode.label} target=$targetResolved action=$actionDispatched wm=$windowManagerUpdated result=$actionResult err=${failureReason ?: "none"}"
+            "tap stage=$touchEventStage mode=${mode.label} attached=${diag.windowAttached} down=$dispatchDownCount up=$dispatchUpCount target=$targetResolved action=$actionDispatched wm=$windowManagerUpdated result=$actionResult err=${failureReason ?: "none"}"
         )
     }
 
@@ -392,16 +480,23 @@ class OverlayController(
     private fun computePlacement(
         geometry: com.pixelpulse.android.core.layout.DisplayGeometrySnapshot,
         mode: OverlayIslandMode
-    ): OverlayPlacement = CutoutAwareLayoutStrategy.computeCameraAnchoredPlacement(
-        snapshot = geometry,
-        mode = mode,
-        activeWidthDp = currentAppearance.islandSize.widthDp,
-        extraTopSpacingDp = currentAppearance.extraTopSpacingDp,
-        idleMarginDp = currentAppearance.idleMarginDp,
-        expandedHeightDp = if (mode == OverlayIslandMode.EXPANDED && lastEvent is PulseEvent.Media) 112f else 78f,
-        compactNotificationIconOnly = mode == OverlayIslandMode.ACTIVE && lastEvent is PulseEvent.Notification,
-        compactMediaCutoutPair = mode == OverlayIslandMode.ACTIVE && lastEvent is PulseEvent.Media
-    )
+    ): OverlayPlacement {
+        val effective = resolveEffectiveEvent()
+        val slots = IslandCompactSlots.resolve(activeMediaState, transientNotificationState)
+        val useCompactMediaPair = mode == OverlayIslandMode.ACTIVE && (slots.hasMediaPair || effective is PulseEvent.Media)
+        val useCompactNotifOnly = mode == OverlayIslandMode.ACTIVE && !useCompactMediaPair &&
+            (slots.rightIsNotification || effective is PulseEvent.Notification)
+        return CutoutAwareLayoutStrategy.computeCameraAnchoredPlacement(
+            snapshot = geometry,
+            mode = mode,
+            activeWidthDp = currentAppearance.islandSize.widthDp,
+            extraTopSpacingDp = currentAppearance.extraTopSpacingDp,
+            idleMarginDp = currentAppearance.idleMarginDp,
+            expandedHeightDp = if (mode == OverlayIslandMode.EXPANDED && effective is PulseEvent.Media) 112f else 78f,
+            compactNotificationIconOnly = useCompactNotifOnly,
+            compactMediaCutoutPair = useCompactMediaPair
+        )
+    }
 
     private var lastWindowUpdateError: String? = null
 
@@ -555,6 +650,7 @@ class OverlayController(
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
+            title = "PixelPulseIsland"
             gravity = Gravity.TOP or Gravity.START
             x = placement.xOffsetPx
             y = placement.yOffsetPx
@@ -705,6 +801,7 @@ class OverlayController(
             swipeThresholdPx = swipeThresholdPx,
             longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong(),
             onActionDown = {
+                dispatchDownCount += 1
                 recordTapDiagnostic(
                     targetResolved = resolveTapTargetLabel(),
                     actionDispatched = "PENDING",
@@ -716,11 +813,25 @@ class OverlayController(
                     callbackInvoked = false
                 )
             },
+            onActionUp = {
+                dispatchUpCount += 1
+                recordTapDiagnostic(
+                    targetResolved = resolveTapTargetLabel(),
+                    actionDispatched = "PENDING",
+                    actionResult = "UP_RECEIVED",
+                    touchEventStage = "ACTION_UP",
+                    actionDownReceived = dispatchDownCount > 0,
+                    actionUpReceived = true,
+                    tapRecognized = false,
+                    callbackInvoked = false
+                )
+            },
             onTap = { targetView ->
-                val mode = CutoutAwareLayoutStrategy.resolveMode(lastEvent != null, lastExpanded)
+                val effective = resolveEffectiveEvent()
+                val mode = CutoutAwareLayoutStrategy.resolveMode(effective != null, lastExpanded)
                 dispatchGestureAction(
                     view = targetView,
-                    action = IslandGestureHandler.onSingleTap(mode, lastEvent != null),
+                    action = IslandGestureHandler.onSingleTap(mode, effective != null),
                     targetResolved = resolveTapTargetLabel(),
                     isLongPress = false,
                     touchEventStage = "ACTION_UP_TAP"
@@ -736,13 +847,14 @@ class OverlayController(
                 )
             },
             onSwipe = { targetView, deltaX, deltaY ->
-                val mode = CutoutAwareLayoutStrategy.resolveMode(lastEvent != null, lastExpanded)
+                val effective = resolveEffectiveEvent()
+                val mode = CutoutAwareLayoutStrategy.resolveMode(effective != null, lastExpanded)
                 val action = IslandGestureHandler.onSwipe(
                     deltaX = deltaX,
                     deltaY = deltaY,
                     thresholdPx = swipeThresholdPx,
                     mode = mode,
-                    hasActiveEvent = lastEvent != null
+                    hasActiveEvent = effective != null
                 )
                 if (action != IslandGestureAction.NONE) {
                     dispatchGestureAction(
@@ -886,7 +998,7 @@ class OverlayController(
             isFocusable = false
             setOnClickListener {
                 performTapHaptic(it)
-                val media = lastEvent as? PulseEvent.Media
+                val media = resolveEffectiveEvent() as? PulseEvent.Media
                 val action = if (media?.isPlaying == true) MediaControlAction.PAUSE else MediaControlAction.PLAY
                 val target = if (action == MediaControlAction.PAUSE) "CONTROL_PAUSE" else "CONTROL_PLAY"
                 dispatchMediaControl(action, target)
@@ -964,10 +1076,11 @@ class OverlayController(
     }
 
     private fun resolveTapTargetLabel(): String {
-        val mode = CutoutAwareLayoutStrategy.resolveMode(lastEvent != null, lastExpanded)
+        val effective = resolveEffectiveEvent()
+        val mode = CutoutAwareLayoutStrategy.resolveMode(effective != null, lastExpanded)
         return when {
             mode == OverlayIslandMode.IDLE -> "IDLE_RING"
-            mode == OverlayIslandMode.ACTIVE && lastEvent is PulseEvent.Media -> "COMPACT_MEDIA_PILL"
+            mode == OverlayIslandMode.ACTIVE && effective is PulseEvent.Media -> "COMPACT_MEDIA_PILL"
             mode == OverlayIslandMode.ACTIVE -> "COMPACT_ISLAND"
             else -> "EXPANDED_BACKGROUND"
         }
@@ -1051,8 +1164,9 @@ class OverlayController(
 
     private fun applyImmediateExpandedTransition(expanded: Boolean): Boolean {
         lastExpanded = expanded
+        expansionState = IslandExpansionState(isExpanded = expanded)
         return if (_state.value.masterSwitchEnabled && _state.value.hasPermission && overlayView != null) {
-            attachOrUpdateOverlay(lastEvent, expanded)
+            attachOrUpdateOverlay(resolveEffectiveEvent(), expanded)
         } else {
             false
         }
@@ -1221,8 +1335,13 @@ class OverlayController(
             }
 
             mode == OverlayIslandMode.ACTIVE && event is PulseEvent.Media -> {
-                // Compact Media Island: [thumbnail LEFT] [camera CENTER] [app icon RIGHT].
-                // Zero title, artist, waveform, or progress bar.
+                // Compact Simultaneous Island:
+                // LEFT: Media artwork (always preserved while media is active).
+                // CENTER: Unobstructed physical camera cutout.
+                // RIGHT: 5-second notification app icon OR active media app icon (auto-restored after 5s).
+                val slots = IslandCompactSlots.resolve(activeMediaState, transientNotificationState)
+                val rightPkg = slots.rightIconPackage ?: event.packageName
+                val rightLabel = slots.rightIconAppName ?: event.appName ?: "media app"
                 view.orientation = LinearLayout.HORIZONTAL
                 view.gravity = Gravity.CENTER
                 view.setPadding(0, 0, 0, 0)
@@ -1233,8 +1352,39 @@ class OverlayController(
                     marginEnd = gapPx
                 }
                 bindArtworkOrAppIcon(mediaArtworkView, currentMediaArtwork, event.packageName)
-                bindAppIconOnly(mediaAppIconView, event.packageName)
-                mediaAppIconView?.contentDescription = "Open ${event.appName ?: "media app"}"
+                bindAppIconOnly(
+                    view = mediaAppIconView,
+                    packageName = rightPkg,
+                    fallbackResId = if (slots.rightIsNotification) android.R.drawable.ic_popup_reminder else android.R.drawable.ic_media_play
+                )
+                mediaAppIconView?.contentDescription = if (slots.rightIsNotification) {
+                    "Notification from $rightLabel"
+                } else {
+                    "Open $rightLabel"
+                }
+                mediaAppIconView?.setOnClickListener {
+                    performTapHaptic(it)
+                    val notif = transientNotificationState.current
+                    if (slots.rightIsNotification && notif != null) {
+                        interactionCallbacks.onOpenNotification(
+                            conversationKey = notif.conversationKey,
+                            source = NotificationOpenSource.OVERLAY_EXPANDED_TAP
+                        )
+                        recordTapDiagnostic(
+                            targetResolved = "NOTIFICATION_ICON_RIGHT",
+                            actionDispatched = "OPEN_NOTIFICATION",
+                            actionResult = "DISPATCHED",
+                            touchEventStage = "CHILD_CLICK",
+                            callbackInvoked = true
+                        )
+                    } else {
+                        dispatchMediaAppOpen("MEDIA_APP_ICON")
+                    }
+                }
+                compactMediaRow?.layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.MATCH_PARENT
+                )
                 compactMediaRow?.visibility = View.VISIBLE
                 view.background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
@@ -1438,6 +1588,7 @@ internal class OverlayTouchContainer(
     private val swipeThresholdPx: Float,
     private val longPressTimeoutMs: Long,
     private val onActionDown: () -> Unit,
+    private val onActionUp: () -> Unit = {},
     private val onTap: (View) -> Unit,
     private val onLongPress: (View) -> Unit,
     private val onSwipe: (View, Float, Float) -> Boolean
@@ -1457,6 +1608,14 @@ internal class OverlayTouchContainer(
         }
     }
 
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> onActionDown()
+            MotionEvent.ACTION_UP -> onActionUp()
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -1465,7 +1624,6 @@ internal class OverlayTouchContainer(
                 movedPastSlop = false
                 longPressFired = false
                 tracking = true
-                onActionDown()
                 // Let clickable child controls handle their own ACTION_DOWN/ACTION_UP.
                 return false
             }

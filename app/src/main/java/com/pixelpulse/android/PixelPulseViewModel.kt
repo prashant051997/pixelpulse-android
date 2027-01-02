@@ -13,6 +13,8 @@ import com.pixelpulse.android.core.appearance.AppearancePreferences
 import com.pixelpulse.android.core.events.EventRouter
 import com.pixelpulse.android.core.events.IslandRoutingState
 import com.pixelpulse.android.core.events.PulseEvent
+import com.pixelpulse.android.core.island.ActiveMediaState
+import com.pixelpulse.android.core.island.TransientNotificationState
 import com.pixelpulse.android.core.layout.IslandTapDiagnostics
 import com.pixelpulse.android.core.layout.OverlayPlacement
 import com.pixelpulse.android.core.media.MediaControlAction
@@ -76,9 +78,11 @@ data class PixelPulseUiState(
     val hasNotificationAccess: Boolean = false,
     val notificationPreferences: NotificationPrivacyPreferences = NotificationPrivacyPreferences(),
     val notificationGroups: List<NotificationConversationGroup> = emptyList(),
+    val transientNotifications: TransientNotificationState = TransientNotificationState(),
     val lastNotificationLaunchDiagnostics: NotificationLaunchDiagnostics? = null,
     val lastIslandTapDiagnostics: IslandTapDiagnostics? = null,
     val activeMediaSession: MediaPlaybackSnapshot? = null,
+    val activeMediaState: ActiveMediaState = ActiveMediaState(),
     val activeMediaArtwork: Bitmap? = null,
     val mediaDiagnostics: MediaSessionDiagnostics = MediaSessionDiagnostics(),
     val localAiStatus: LocalAvailabilityStatus = LocalAvailabilityStatus(
@@ -122,9 +126,11 @@ class PixelPulseViewModel @Inject constructor(
             hasNotificationAccess = NotificationAccessHelper.isGranted(context),
             notificationPreferences = notificationRepository.preferences.value,
             notificationGroups = notificationRepository.groups.value,
+            transientNotifications = notificationRepository.transientNotifications.value,
             lastNotificationLaunchDiagnostics = notificationRepository.lastLaunchDiagnostics.value,
             lastIslandTapDiagnostics = overlayController.lastTapDiagnostics.value,
             activeMediaSession = mediaSessionMonitor.activeSession.value,
+            activeMediaState = mediaSessionMonitor.activeMediaState.value,
             activeMediaArtwork = mediaSessionMonitor.activeArtwork.value,
             mediaDiagnostics = mediaSessionMonitor.mediaDiagnostics.value,
             cloudConsentState = consentManager.state.value
@@ -172,6 +178,16 @@ class PixelPulseViewModel @Inject constructor(
         checkLocalAiAvailability(force = true)
     }
 
+    private fun syncOverlayStates() {
+        val current = _uiState.value
+        overlayController.updateIslandStates(
+            mediaState = current.activeMediaState,
+            notificationState = current.transientNotifications,
+            isExpanded = current.routingState.isExpanded,
+            fallbackEvent = current.routingState.activeEvent
+        )
+    }
+
     private fun observeStreams() {
         viewModelScope.launch {
             appearanceStore.preferences.collect { prefs ->
@@ -182,7 +198,7 @@ class PixelPulseViewModel @Inject constructor(
         viewModelScope.launch {
             eventRouter.state.collect { routing ->
                 _uiState.update { it.copy(routingState = routing) }
-                overlayController.updateEvent(routing.activeEvent, routing.isExpanded)
+                syncOverlayStates()
             }
         }
         viewModelScope.launch {
@@ -242,6 +258,12 @@ class PixelPulseViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            notificationRepository.transientNotifications.collect { notifState ->
+                _uiState.update { it.copy(transientNotifications = notifState) }
+                syncOverlayStates()
+            }
+        }
+        viewModelScope.launch {
             notificationRepository.lastLaunchDiagnostics.collect { diag ->
                 _uiState.update { it.copy(lastNotificationLaunchDiagnostics = diag) }
             }
@@ -249,6 +271,12 @@ class PixelPulseViewModel @Inject constructor(
         viewModelScope.launch {
             mediaSessionMonitor.activeSession.collect { session ->
                 _uiState.update { it.copy(activeMediaSession = session) }
+            }
+        }
+        viewModelScope.launch {
+            mediaSessionMonitor.activeMediaState.collect { mediaState ->
+                _uiState.update { it.copy(activeMediaState = mediaState) }
+                syncOverlayStates()
             }
         }
         viewModelScope.launch {

@@ -12,6 +12,8 @@ import com.pixelpulse.android.core.events.EventPriority
 import com.pixelpulse.android.core.events.EventRouter
 import com.pixelpulse.android.core.events.PulseEvent
 import com.pixelpulse.android.core.events.PulseEventSource
+import com.pixelpulse.android.core.island.TransientNotificationController
+import com.pixelpulse.android.core.island.TransientNotificationState
 import com.pixelpulse.android.core.logging.PrivacyLogger
 import com.pixelpulse.android.core.notifications.CapturedNotification
 import com.pixelpulse.android.core.notifications.DismissNotificationResult
@@ -41,8 +43,32 @@ import kotlinx.coroutines.launch
  * Helper for checking Android Notification Listener access and launching the official settings page.
  */
 object NotificationAccessHelper {
-    fun isGranted(context: Context): Boolean =
-        NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+    fun isGranted(context: Context): Boolean {
+        if (PulseNotificationListenerService.isListenerConnected()) return true
+        val enabledPackages = runCatching {
+            NotificationManagerCompat.getEnabledListenerPackages(context)
+        }.getOrDefault(emptySet())
+        if (enabledPackages.contains(context.packageName)) return true
+        return isEnabledInSecureSettings(context)
+    }
+
+    private fun isEnabledInSecureSettings(context: Context): Boolean = runCatching {
+        val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
+            ?: return@runCatching false
+        val expected = android.content.ComponentName(
+            context,
+            PulseNotificationListenerService::class.java
+        ).flattenToString()
+        val expectedShort = android.content.ComponentName(
+            context,
+            PulseNotificationListenerService::class.java
+        ).flattenToShortString()
+        flat.split(':').any { entry ->
+            entry.equals(expected, ignoreCase = true) ||
+                entry.equals(expectedShort, ignoreCase = true) ||
+                entry.startsWith("${context.packageName}/")
+        }
+    }.getOrDefault(false)
 
     fun buildSettingsIntent(): Intent =
         Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -70,6 +96,10 @@ class NotificationIntelligenceRepository(
     private val grouper = NotificationGrouper()
     private val pendingIntentsByRawKey = ConcurrentHashMap<String, PendingIntent>()
     private val activeSummaryJobs = ConcurrentHashMap<String, Job>()
+    private val transientNotificationController = TransientNotificationController(scope = scope)
+
+    val transientNotifications: StateFlow<TransientNotificationState> =
+        transientNotificationController.state
 
     private val _groups = MutableStateFlow<List<NotificationConversationGroup>>(emptyList())
     val groups: StateFlow<List<NotificationConversationGroup>> = _groups.asStateFlow()
@@ -89,6 +119,7 @@ class NotificationIntelligenceRepository(
                 _preferences.value = prefs
                 if (!prefs.enabled) {
                     cancelAllSummaries()
+                    transientNotificationController.clearAll()
                     grouper.clearAll()
                     pendingIntentsByRawKey.clear()
                     _groups.value = emptyList()
@@ -105,6 +136,7 @@ class NotificationIntelligenceRepository(
         _listenerConnected.value = connected
         if (!connected) {
             cancelAllSummaries()
+            transientNotificationController.clearAll()
         }
     }
 
@@ -138,6 +170,13 @@ class NotificationIntelligenceRepository(
             group
         }
         _groups.value = grouper.snapshot()
+        // Show the originating app icon on the right side of the camera for 5 seconds
+        // WITHOUT interrupting or replacing any active media playback session.
+        transientNotificationController.onNotificationArrived(
+            packageName = syncedGroup.packageName,
+            appName = syncedGroup.appName,
+            conversationKey = syncedGroup.conversationKey
+        )
         publishGroupToIsland(syncedGroup)
 
         if (prefs.summarizationEnabled && !syncedGroup.hasRedactedContent && syncedGroup.messages.isNotEmpty()) {
@@ -155,6 +194,7 @@ class NotificationIntelligenceRepository(
         val removedKeys = previousKeys - remainingKeys
         removedKeys.forEach { key ->
             activeSummaryJobs.remove(key)?.cancel()
+            transientNotificationController.removeByConversationKey(key)
             eventRouter.dismiss("ntf-$key")
         }
         updated.forEach { group ->
@@ -305,6 +345,7 @@ class NotificationIntelligenceRepository(
                 attemptedSystemCount = 0
             )
         activeSummaryJobs.remove(conversationKey)?.cancel()
+        transientNotificationController.removeByConversationKey(conversationKey)
 
         val rawKeys = group.messages.map { it.notificationKey.substringBefore('#') }.distinct()
         var cancelledCount = 0

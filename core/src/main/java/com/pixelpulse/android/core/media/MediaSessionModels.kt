@@ -47,6 +47,8 @@ data class MediaPlaybackSnapshot(
 data class MediaSessionDiagnostics(
     val selectedPackage: String? = null,
     val selectedAppName: String? = null,
+    val notificationAccessGranted: Boolean = false,
+    val listenerConnected: Boolean = false,
     val controllerConnected: Boolean = false,
     val activeSessionCount: Int = 0,
     val playbackStateCode: Int = 0,
@@ -60,6 +62,8 @@ data class MediaSessionDiagnostics(
     fun formatPlainText(): String = buildString {
         appendLine("PixelPulse Media Diagnostics")
         appendLine("============================")
+        appendLine("- Notification access granted: $notificationAccessGranted")
+        appendLine("- Notification listener connected: $listenerConnected")
         appendLine("- Active session count: $activeSessionCount")
         appendLine("- Selected package: ${selectedPackage ?: "none"}")
         appendLine("- Selected app: ${selectedAppName ?: "none"}")

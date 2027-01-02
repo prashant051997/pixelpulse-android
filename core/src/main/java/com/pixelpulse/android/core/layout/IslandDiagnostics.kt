@@ -18,6 +18,11 @@ data class IslandTapDiagnostics(
     val stateUpdated: Boolean = false,
     val windowManagerUpdated: Boolean = false,
     val islandMode: String = "UNKNOWN",
+    val windowAttached: Boolean = false,
+    val windowBoundsLabel: String? = null,
+    val windowFlagsHex: String? = null,
+    val dispatchDownCount: Int = 0,
+    val dispatchUpCount: Int = 0,
     val timestampMillis: Long = System.currentTimeMillis()
 ) {
     fun formatPlainText(): String = buildString {
@@ -25,9 +30,16 @@ data class IslandTapDiagnostics(
         appendLine("=============================")
         appendLine("- Stage: $touchEventStage")
         appendLine("- Island mode: $islandMode")
+        appendLine("- Window attached: $windowAttached")
+        if (!windowBoundsLabel.isNullOrBlank()) {
+            appendLine("- Window bounds: $windowBoundsLabel")
+        }
+        if (!windowFlagsHex.isNullOrBlank()) {
+            appendLine("- Window flags: $windowFlagsHex")
+        }
         appendLine("- Tap received: $tapReceived")
-        appendLine("- ACTION_DOWN received: $actionDownReceived")
-        appendLine("- ACTION_UP received: $actionUpReceived")
+        appendLine("- ACTION_DOWN received: $actionDownReceived (count=$dispatchDownCount)")
+        appendLine("- ACTION_UP received: $actionUpReceived (count=$dispatchUpCount)")
         appendLine("- Tap recognized: $tapRecognized")
         appendLine("- Target resolved: $targetResolved")
         appendLine("- Action dispatched: $actionDispatched")
