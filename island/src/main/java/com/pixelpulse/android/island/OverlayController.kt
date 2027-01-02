@@ -3,6 +3,8 @@ package com.pixelpulse.android.island
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -13,8 +15,10 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -26,9 +30,11 @@ import com.pixelpulse.android.core.events.PulseEvent
 import com.pixelpulse.android.core.layout.CameraAlignmentDiagnostics
 import com.pixelpulse.android.core.layout.CutoutAwareLayoutStrategy
 import com.pixelpulse.android.core.layout.CutoutRect
+import com.pixelpulse.android.core.layout.IslandTapDiagnostics
 import com.pixelpulse.android.core.layout.OverlayIslandMode
 import com.pixelpulse.android.core.layout.OverlayPlacement
 import com.pixelpulse.android.core.logging.PrivacyLogger
+import com.pixelpulse.android.core.media.MediaControlAction
 import com.pixelpulse.android.core.notifications.NotificationOpenSource
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -68,26 +74,28 @@ interface OverlayInteractionCallbacks {
         conversationKey: String,
         source: NotificationOpenSource = NotificationOpenSource.OVERLAY_EXPANDED_TAP
     ) {}
+    fun onOpenMediaApp(target: String = "MEDIA_APP_ICON") {}
+    fun onMediaControl(action: MediaControlAction) {}
     fun onOpenApp() {}
 }
 
 /**
  * Safe, camera-anchored WindowManager overlay controller.
  *
- * Coordinate-space invariant (fixes Pixel 10 477px shift & tall oval bug):
- * - Placement ALWAYS uses full-screen `(0, 0)` display geometry from [DisplayGeometryReader.read]
- *   with `Gravity.TOP | Gravity.START`, `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` (API 30+),
- *   and `fitInsetsTypes = 0`.
- * - NEVER feeds untranslated `overlayView.rootWindowInsets` back into placement math.
- * - Idle state is strictly circular (`width == height`) anchored on the estimated camera aperture.
- * - Active/Expanded states animate horizontally from the same camera anchor with controlled height.
+ * Layout invariants:
+ * - Full-screen `(0, 0)` display geometry with `Gravity.TOP | Gravity.START`,
+ *   `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` (API 30+), and `fitInsetsTypes = 0`.
+ * - IDLE: strictly circular (`width == height`) AMOLED-black camera ring.
+ * - COMPACT MEDIA: thumbnail artwork LEFT of camera, actual app icon RIGHT of camera,
+ *   camera aperture completely unobstructed — ZERO text, waveform, or progress bar.
+ * - COMPACT NOTIFICATION: one small originating app icon beside the camera, zero text.
+ * - EXPANDED MEDIA: artwork, title, artist/channel, and advertised MediaController controls.
  *
- * Safety invariants:
- * - Never attaches and NEVER sets [OverlayRuntimeState.masterSwitchEnabled] to `true`
- *   when `SYSTEM_ALERT_WINDOW` permission is denied.
- * - Uses `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL` so touches outside the pill pass straight
- *   through to system notifications, status bar, and underlying apps.
- * - Detaches cleanly when disabled or revoked. Uses NO foreground service and NO wake lock.
+ * Touch invariants:
+ * - Uses `onSingleTapUp` (no 300ms `onSingleTapConfirmed` drop).
+ * - Every interactive child control handles its own click events (`isClickable = true`).
+ * - Outside touches pass straight through via `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL`.
+ * - Records privacy-safe [IslandTapDiagnostics] (zero song titles, senders, or message text).
  */
 class OverlayController(
     private val context: Context
@@ -97,17 +105,33 @@ class OverlayController(
     // Declare all mutable backing fields BEFORE _state because initialState() runs immediately
     // and invokes buildDiagnosticsSnapshot(), which reads currentAppearance.
     private var overlayView: LinearLayout? = null
+    private var compactMediaRow: LinearLayout? = null
+    private var mediaArtworkView: ImageView? = null
+    private var mediaCameraSpacer: View? = null
+    private var mediaAppIconView: ImageView? = null
+    private var expandedMediaRow: LinearLayout? = null
+    private var expandedArtworkView: ImageView? = null
+    private var expandedMediaTitleView: TextView? = null
+    private var expandedMediaArtistView: TextView? = null
+    private var prevButton: ImageButton? = null
+    private var playPauseButton: ImageButton? = null
+    private var nextButton: ImageButton? = null
     private var appIconView: ImageView? = null
     private var titleView: TextView? = null
     private var subtitleView: TextView? = null
+
     private var lastEvent: PulseEvent? = null
     private var lastExpanded: Boolean = false
+    private var currentMediaArtwork: Bitmap? = null
     private var currentAppearance: AppearancePreferences = AppearancePreferences()
     private var sizeAnimator: ValueAnimator? = null
     private var interactionCallbacks: OverlayInteractionCallbacks = object : OverlayInteractionCallbacks {}
 
     private val _state = MutableStateFlow(initialState())
     val state: StateFlow<OverlayRuntimeState> = _state.asStateFlow()
+
+    private val _lastTapDiagnostics = MutableStateFlow<IslandTapDiagnostics?>(null)
+    val lastTapDiagnostics: StateFlow<IslandTapDiagnostics?> = _lastTapDiagnostics.asStateFlow()
 
     fun setInteractionCallbacks(callbacks: OverlayInteractionCallbacks) {
         interactionCallbacks = callbacks
@@ -282,6 +306,13 @@ class OverlayController(
         }
     }
 
+    fun updateMediaArtwork(artwork: Bitmap?) {
+        currentMediaArtwork = artwork
+        if (_state.value.masterSwitchEnabled && _state.value.hasPermission && overlayView != null && lastEvent is PulseEvent.Media) {
+            attachOrUpdateOverlay(lastEvent, lastExpanded)
+        }
+    }
+
     fun updateEvent(event: PulseEvent?, isExpanded: Boolean = false) {
         lastEvent = event
         lastExpanded = isExpanded
@@ -313,6 +344,30 @@ class OverlayController(
         refreshDiagnostics()
     }
 
+    /**
+     * Records a privacy-safe tap event for debugging overlay interactions without logging any
+     * notification text, sender names, song titles, or personal content.
+     */
+    internal fun recordTapDiagnostic(
+        targetResolved: String,
+        actionDispatched: String,
+        actionResult: String,
+        failureReason: String? = null
+    ) {
+        val diag = IslandTapDiagnostics(
+            tapReceived = true,
+            targetResolved = targetResolved,
+            actionDispatched = actionDispatched,
+            actionResult = actionResult,
+            failureReason = failureReason
+        )
+        _lastTapDiagnostics.value = diag
+        PrivacyLogger.d(
+            TAG,
+            "tap target=$targetResolved action=$actionDispatched result=$actionResult err=${failureReason ?: "none"}"
+        )
+    }
+
     private fun computePlacement(
         geometry: com.pixelpulse.android.core.layout.DisplayGeometrySnapshot,
         mode: OverlayIslandMode
@@ -322,15 +377,14 @@ class OverlayController(
         activeWidthDp = currentAppearance.islandSize.widthDp,
         extraTopSpacingDp = currentAppearance.extraTopSpacingDp,
         idleMarginDp = currentAppearance.idleMarginDp,
-        compactNotificationIconOnly = mode == OverlayIslandMode.ACTIVE && lastEvent is PulseEvent.Notification
+        expandedHeightDp = if (mode == OverlayIslandMode.EXPANDED && lastEvent is PulseEvent.Media) 108f else 78f,
+        compactNotificationIconOnly = mode == OverlayIslandMode.ACTIVE && lastEvent is PulseEvent.Notification,
+        compactMediaCutoutPair = mode == OverlayIslandMode.ACTIVE && lastEvent is PulseEvent.Media
     )
 
     private fun attachOrUpdateOverlay(event: PulseEvent?, isExpanded: Boolean) {
         val wm = windowManager ?: return
         val mode = CutoutAwareLayoutStrategy.resolveMode(event != null, isExpanded)
-
-        // Always read authoritative full-screen display geometry (origin = (0, 0)).
-        // Passing overlayView.rootWindowInsets without origin translation caused the 477px shift.
         val geometry = DisplayGeometryReader.read(context)
         val placement = computePlacement(geometry, mode)
 
@@ -382,7 +436,6 @@ class OverlayController(
             )
         }
 
-        // Measure actual on-screen coordinates once WindowManager finishes laying out the view.
         view.post {
             if (overlayView === view) {
                 captureMeasuredDiagnostics(view, mode, placement)
@@ -461,7 +514,6 @@ class OverlayController(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             params.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            // Prevents WindowManager from shifting y=0 below status bar / cutout.
             params.fitInsetsTypes = 0
         } else {
             params.layoutInDisplayCutoutMode =
@@ -489,8 +541,6 @@ class OverlayController(
             null
         }
         val rootInsets = view.rootWindowInsets
-        // Explicitly translate window-local rootWindowInsets by the overlay's measured screen origin
-        // so diagnostics accurately compare raw vs transformed bounds without a 477px shift.
         val geometry = if (rootInsets != null) {
             DisplayGeometryReader.read(
                 context = context,
@@ -569,18 +619,191 @@ class OverlayController(
             "LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES"
         }
 
+    private fun applyCircularClip(view: View) {
+        view.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: Outline) {
+                outline.setOval(0, 0, v.width, v.height)
+            }
+        }
+        view.clipToOutline = true
+    }
+
+    private fun applyRoundedClip(view: View, radiusPx: Float) {
+        view.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: Outline) {
+                outline.setRoundRect(0, 0, v.width, v.height, radiusPx)
+            }
+        }
+        view.clipToOutline = true
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun buildMinimalPillView(): LinearLayout {
         val density = context.resources.displayMetrics.density
         val swipeThresholdPx = 28f * density
+        val slotPx = (24f * density).roundToInt()
+        val gapPx = (8f * density).roundToInt()
+        val edgePadPx = (6f * density).roundToInt()
+        val btnPx = (36f * density).roundToInt()
+        val expArtPx = (42f * density).roundToInt()
 
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             elevation = 6f * density
+            isClickable = true
+            isFocusable = false
             contentDescription = "PixelPulse floating island"
         }
 
+        // Compact Media Row: [artwork LEFT] [unobstructed camera CENTER] [app icon RIGHT]
+        val mediaRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(edgePadPx, 0, edgePadPx, 0)
+        }
+        val mediaArt = ImageView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(slotPx, slotPx)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            isClickable = true
+            isFocusable = false
+            contentDescription = "Media artwork"
+            applyCircularClip(this)
+            setOnClickListener {
+                performTapHaptic(it)
+                dispatchMediaAppOpen("MEDIA_ARTWORK")
+            }
+        }
+        val cameraSpacer = View(context).apply {
+            layoutParams = LinearLayout.LayoutParams(slotPx, slotPx).apply {
+                marginStart = gapPx
+                marginEnd = gapPx
+            }
+            isClickable = false
+            isFocusable = false
+        }
+        val mediaAppIcon = ImageView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(slotPx, slotPx)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            isClickable = true
+            isFocusable = false
+            contentDescription = "Open media app"
+            applyCircularClip(this)
+            setOnClickListener {
+                performTapHaptic(it)
+                dispatchMediaAppOpen("MEDIA_APP_ICON")
+            }
+        }
+        mediaRow.addView(mediaArt)
+        mediaRow.addView(cameraSpacer)
+        mediaRow.addView(mediaAppIcon)
+
+        // Expanded Media Row: artwork + title/artist + advertised playback controls
+        val expMediaRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val expArt = ImageView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(expArtPx, expArtPx).apply {
+                marginEnd = (10f * density).roundToInt()
+            }
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            isClickable = true
+            isFocusable = false
+            contentDescription = "Open media app"
+            applyRoundedClip(this, 10f * density)
+            setOnClickListener {
+                performTapHaptic(it)
+                dispatchMediaAppOpen("MEDIA_ARTWORK")
+            }
+        }
+        val expTextCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            isClickable = true
+            isFocusable = false
+            setOnClickListener {
+                performTapHaptic(it)
+                dispatchCollapseFrom("EXPANDED_MEDIA_HEADER")
+            }
+        }
+        val expTitle = TextView(context).apply {
+            setTextColor("#FFE8EEF5".toColorInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            paint.isFakeBoldText = true
+        }
+        val expArtist = TextView(context).apply {
+            setTextColor("#FF9AA7B8".toColorInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        expTextCol.addView(expTitle)
+        expTextCol.addView(expArtist)
+
+        val controlsRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val prevBtn = ImageButton(context).apply {
+            layoutParams = LinearLayout.LayoutParams(btnPx, btnPx)
+            background = null
+            setImageResource(android.R.drawable.ic_media_previous)
+            setColorFilter("#FFE8EEF5".toColorInt())
+            contentDescription = "Previous"
+            isClickable = true
+            isFocusable = false
+            setOnClickListener {
+                performTapHaptic(it)
+                dispatchMediaControl(MediaControlAction.PREVIOUS, "CONTROL_PREVIOUS")
+            }
+        }
+        val playPauseBtn = ImageButton(context).apply {
+            layoutParams = LinearLayout.LayoutParams(btnPx, btnPx)
+            background = null
+            setImageResource(android.R.drawable.ic_media_pause)
+            setColorFilter("#FF7CE2F2".toColorInt())
+            contentDescription = "Play or pause"
+            isClickable = true
+            isFocusable = false
+            setOnClickListener {
+                performTapHaptic(it)
+                val media = lastEvent as? PulseEvent.Media
+                val action = if (media?.isPlaying == true) MediaControlAction.PAUSE else MediaControlAction.PLAY
+                val target = if (action == MediaControlAction.PAUSE) "CONTROL_PAUSE" else "CONTROL_PLAY"
+                dispatchMediaControl(action, target)
+            }
+        }
+        val nextBtn = ImageButton(context).apply {
+            layoutParams = LinearLayout.LayoutParams(btnPx, btnPx)
+            background = null
+            setImageResource(android.R.drawable.ic_media_next)
+            setColorFilter("#FFE8EEF5".toColorInt())
+            contentDescription = "Next"
+            isClickable = true
+            isFocusable = false
+            setOnClickListener {
+                performTapHaptic(it)
+                dispatchMediaControl(MediaControlAction.NEXT, "CONTROL_NEXT")
+            }
+        }
+        controlsRow.addView(prevBtn)
+        controlsRow.addView(playPauseBtn)
+        controlsRow.addView(nextBtn)
+
+        expMediaRow.addView(expArt)
+        expMediaRow.addView(expTextCol)
+        expMediaRow.addView(controlsRow)
+
+        // Compact Notification Icon
         val appIcon = ImageView(context).apply {
             val iconPx = (18f * density).toInt()
             layoutParams = LinearLayout.LayoutParams(iconPx, iconPx).apply {
@@ -588,6 +811,8 @@ class OverlayController(
             }
             scaleType = ImageView.ScaleType.FIT_CENTER
             visibility = View.GONE
+            isClickable = false
+            isFocusable = false
         }
 
         val title = TextView(context).apply {
@@ -605,6 +830,8 @@ class OverlayController(
             ellipsize = TextUtils.TruncateAt.END
         }
 
+        container.addView(mediaRow)
+        container.addView(expMediaRow)
         container.addView(appIcon)
         container.addView(title)
         container.addView(subtitle)
@@ -614,11 +841,20 @@ class OverlayController(
             object : GestureDetector.SimpleOnGestureListener() {
                 override fun onDown(e: MotionEvent): Boolean = true
 
-                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                // Use onSingleTapUp for immediate, reliable overlay taps (avoids 300ms
+                // onSingleTapConfirmed drop on WindowManager overlay windows).
+                override fun onSingleTapUp(e: MotionEvent): Boolean {
                     val mode = CutoutAwareLayoutStrategy.resolveMode(lastEvent != null, lastExpanded)
+                    val target = when {
+                        mode == OverlayIslandMode.IDLE -> "IDLE_RING"
+                        mode == OverlayIslandMode.ACTIVE && lastEvent is PulseEvent.Media -> "COMPACT_MEDIA_PILL"
+                        mode == OverlayIslandMode.ACTIVE -> "COMPACT_ISLAND"
+                        else -> "EXPANDED_BACKGROUND"
+                    }
                     dispatchGestureAction(
                         view = container,
                         action = IslandGestureHandler.onSingleTap(mode, lastEvent != null),
+                        targetResolved = target,
                         isLongPress = false
                     )
                     return true
@@ -628,6 +864,7 @@ class OverlayController(
                     dispatchGestureAction(
                         view = container,
                         action = IslandGestureHandler.onLongPress(),
+                        targetResolved = "ISLAND_LONG_PRESS",
                         isLongPress = true
                     )
                 }
@@ -648,7 +885,12 @@ class OverlayController(
                         hasActiveEvent = lastEvent != null
                     )
                     if (action != IslandGestureAction.NONE) {
-                        dispatchGestureAction(view = container, action = action, isLongPress = false)
+                        dispatchGestureAction(
+                            view = container,
+                            action = action,
+                            targetResolved = "ISLAND_SWIPE",
+                            isLongPress = false
+                        )
                         return true
                     }
                     return false
@@ -657,18 +899,65 @@ class OverlayController(
         )
 
         container.setOnTouchListener { _, event ->
-            gestureDetector.onTouchEvent(event)
+            val handled = gestureDetector.onTouchEvent(event)
+            // Always claim ACTION_DOWN so subsequent MOVE/UP events are delivered to this window.
+            handled || event.actionMasked == MotionEvent.ACTION_DOWN
         }
 
+        compactMediaRow = mediaRow
+        mediaArtworkView = mediaArt
+        mediaCameraSpacer = cameraSpacer
+        mediaAppIconView = mediaAppIcon
+        expandedMediaRow = expMediaRow
+        expandedArtworkView = expArt
+        expandedMediaTitleView = expTitle
+        expandedMediaArtistView = expArtist
+        prevButton = prevBtn
+        playPauseButton = playPauseBtn
+        nextButton = nextBtn
         appIconView = appIcon
         titleView = title
         subtitleView = subtitle
         return container
     }
 
+    private fun performTapHaptic(view: View) {
+        if (currentAppearance.hapticsEnabled) {
+            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        }
+    }
+
+    private fun dispatchMediaAppOpen(target: String) {
+        try {
+            interactionCallbacks.onOpenMediaApp(target)
+            recordTapDiagnostic(target, "OPEN_MEDIA_APP", "DISPATCHED")
+        } catch (t: Throwable) {
+            recordTapDiagnostic(target, "OPEN_MEDIA_APP", "FAILED", t.javaClass.simpleName)
+        }
+    }
+
+    private fun dispatchMediaControl(action: MediaControlAction, target: String) {
+        try {
+            interactionCallbacks.onMediaControl(action)
+            recordTapDiagnostic(target, "MEDIA_${action.name}", "DISPATCHED")
+        } catch (t: Throwable) {
+            recordTapDiagnostic(target, "MEDIA_${action.name}", "FAILED", t.javaClass.simpleName)
+        }
+    }
+
+    private fun dispatchCollapseFrom(target: String) {
+        try {
+            interactionCallbacks.onSetExpanded(false)
+            recordTapDiagnostic(target, "COLLAPSE", "DISPATCHED")
+        } catch (t: Throwable) {
+            recordTapDiagnostic(target, "COLLAPSE", "FAILED", t.javaClass.simpleName)
+        }
+    }
+
     private fun dispatchGestureAction(
         view: View,
         action: IslandGestureAction,
+        targetResolved: String,
         isLongPress: Boolean
     ) {
         if (currentAppearance.hapticsEnabled && action != IslandGestureAction.NONE) {
@@ -679,23 +968,51 @@ class OverlayController(
             }
             view.performHapticFeedback(constant)
         }
-        when (action) {
-            IslandGestureAction.EXPAND -> interactionCallbacks.onSetExpanded(true)
-            IslandGestureAction.COLLAPSE -> interactionCallbacks.onSetExpanded(false)
-            IslandGestureAction.DISMISS_ACTIVITY -> lastEvent?.let { interactionCallbacks.onDismissEvent(it.id) }
-            IslandGestureAction.OPEN_APP -> {
-                val notif = lastEvent as? PulseEvent.Notification
-                val key = notif?.conversationKey
-                if (key != null) {
-                    interactionCallbacks.onOpenNotification(
-                        conversationKey = key,
-                        source = NotificationOpenSource.OVERLAY_LONG_PRESS
-                    )
-                } else {
-                    interactionCallbacks.onOpenApp()
+        try {
+            when (action) {
+                IslandGestureAction.EXPAND -> {
+                    interactionCallbacks.onSetExpanded(true)
+                    recordTapDiagnostic(targetResolved, "EXPAND", "DISPATCHED")
+                }
+                IslandGestureAction.COLLAPSE -> {
+                    interactionCallbacks.onSetExpanded(false)
+                    recordTapDiagnostic(targetResolved, "COLLAPSE", "DISPATCHED")
+                }
+                IslandGestureAction.DISMISS_ACTIVITY -> {
+                    val event = lastEvent
+                    if (event != null) {
+                        interactionCallbacks.onDismissEvent(event.id)
+                        recordTapDiagnostic(targetResolved, "DISMISS_ACTIVITY", "DISPATCHED")
+                    } else {
+                        recordTapDiagnostic(targetResolved, "DISMISS_ACTIVITY", "IGNORED", "NO_ACTIVE_EVENT")
+                    }
+                }
+                IslandGestureAction.OPEN_APP -> {
+                    val current = lastEvent
+                    when {
+                        current is PulseEvent.Notification && current.conversationKey != null -> {
+                            interactionCallbacks.onOpenNotification(
+                                conversationKey = current.conversationKey!!,
+                                source = NotificationOpenSource.OVERLAY_LONG_PRESS
+                            )
+                            recordTapDiagnostic(targetResolved, "OPEN_NOTIFICATION", "DISPATCHED")
+                        }
+                        current is PulseEvent.Media -> {
+                            interactionCallbacks.onOpenMediaApp(targetResolved)
+                            recordTapDiagnostic(targetResolved, "OPEN_MEDIA_APP", "DISPATCHED")
+                        }
+                        else -> {
+                            interactionCallbacks.onOpenApp()
+                            recordTapDiagnostic(targetResolved, "OPEN_APP", "DISPATCHED")
+                        }
+                    }
+                }
+                IslandGestureAction.NONE -> {
+                    recordTapDiagnostic(targetResolved, "NONE", "IGNORED")
                 }
             }
-            IslandGestureAction.NONE -> Unit
+        } catch (t: Throwable) {
+            recordTapDiagnostic(targetResolved, action.name, "FAILED", t.javaClass.simpleName)
         }
     }
 
@@ -712,120 +1029,195 @@ class OverlayController(
             IslandSurfaceStyle.SUBTLE_BORDER -> "#FF000000" to "#FF8AB4F8"
         }
 
-        if (mode == OverlayIslandMode.IDLE) {
-            // Strictly circular AMOLED-black cutout ring — no text, no elongated oval.
-            view.orientation = LinearLayout.VERTICAL
-            view.gravity = Gravity.CENTER
-            view.setPadding(0, 0, 0, 0)
-            appIconView?.visibility = View.GONE
-            titleView?.visibility = View.GONE
-            titleView?.setOnClickListener(null)
-            subtitleView?.visibility = View.GONE
-            subtitleView?.setOnClickListener(null)
-            view.background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor("#FF000000".toColorInt())
-                setStroke((1.2f * density).toInt().coerceAtLeast(1), strokeHex.toColorInt())
-            }
-        } else if (mode == OverlayIslandMode.ACTIVE && event is PulseEvent.Notification) {
-            // Compact notification state: ONE small originating app icon beside the camera, zero text.
-            view.orientation = LinearLayout.HORIZONTAL
-            view.gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            val padEnd = (8f * density).toInt()
-            view.setPadding(0, 0, padEnd, 0)
-            titleView?.visibility = View.GONE
-            titleView?.setOnClickListener(null)
-            subtitleView?.visibility = View.GONE
-            subtitleView?.setOnClickListener(null)
-            appIconView?.apply {
-                visibility = View.VISIBLE
-                contentDescription = "Notification from ${event.appName}"
-                val drawable = event.packageName?.let { pkg ->
-                    runCatching { context.packageManager.getApplicationIcon(pkg) }.getOrNull()
-                }
-                if (drawable != null) {
-                    setImageDrawable(drawable)
-                } else {
-                    setImageResource(android.R.drawable.ic_popup_reminder)
+        // Hide all mode-specific groups first.
+        compactMediaRow?.visibility = View.GONE
+        expandedMediaRow?.visibility = View.GONE
+        appIconView?.visibility = View.GONE
+        titleView?.visibility = View.GONE
+        titleView?.setOnClickListener(null)
+        subtitleView?.visibility = View.GONE
+        subtitleView?.setOnClickListener(null)
+
+        when {
+            mode == OverlayIslandMode.IDLE -> {
+                view.orientation = LinearLayout.VERTICAL
+                view.gravity = Gravity.CENTER
+                view.setPadding(0, 0, 0, 0)
+                view.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor("#FF000000".toColorInt())
+                    setStroke((1.2f * density).toInt().coerceAtLeast(1), strokeHex.toColorInt())
                 }
             }
-            view.background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = placement.cornerRadiusPx
-                setColor(bgHex.toColorInt())
-                setStroke((1f * density).toInt().coerceAtLeast(1), strokeHex.toColorInt())
-            }
-        } else {
-            view.orientation = LinearLayout.VERTICAL
-            view.gravity = Gravity.CENTER
-            val padH = (currentAppearance.islandSize.horizontalPaddingDp * density).toInt()
-            val padV = (8f * density).toInt()
-            view.setPadding(padH, padV, padH, padV)
-            appIconView?.visibility = View.GONE
-            titleView?.visibility = View.VISIBLE
-            subtitleView?.visibility = if (mode == OverlayIslandMode.EXPANDED) View.VISIBLE else View.GONE
-            titleView?.text = when (event) {
-                is PulseEvent.Notification -> if (event.isAiSummary) {
-                    "${event.appName} • AI summary"
-                } else {
-                    event.title
+
+            mode == OverlayIslandMode.ACTIVE && event is PulseEvent.Media -> {
+                // Compact Media Island: [thumbnail LEFT] [camera CENTER] [app icon RIGHT].
+                // Zero title, artist, waveform, or progress bar.
+                view.orientation = LinearLayout.HORIZONTAL
+                view.gravity = Gravity.CENTER
+                view.setPadding(0, 0, 0, 0)
+                val ringWidthPx = placement.heightPx
+                val gapPx = (8f * density).roundToInt()
+                mediaCameraSpacer?.layoutParams = LinearLayout.LayoutParams(ringWidthPx, ringWidthPx).apply {
+                    marginStart = gapPx
+                    marginEnd = gapPx
                 }
-                null -> ""
-                else -> event.title
+                bindArtworkOrAppIcon(mediaArtworkView, currentMediaArtwork, event.packageName)
+                bindAppIconOnly(mediaAppIconView, event.packageName)
+                mediaAppIconView?.contentDescription = "Open ${event.appName ?: "media app"}"
+                compactMediaRow?.visibility = View.VISIBLE
+                view.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = placement.cornerRadiusPx
+                    setColor("#FF000000".toColorInt())
+                    setStroke((1f * density).toInt().coerceAtLeast(1), strokeHex.toColorInt())
+                }
             }
-            subtitleView?.text = when (event) {
-                is PulseEvent.Notification -> when {
-                    event.previewRedacted -> "${event.appName} • Hidden for privacy"
-                    event.isAiSummary -> "${event.subtitle} (on-device)"
+
+            mode == OverlayIslandMode.EXPANDED && event is PulseEvent.Media -> {
+                view.orientation = LinearLayout.VERTICAL
+                view.gravity = Gravity.CENTER
+                val padH = (14f * density).roundToInt()
+                val padV = (10f * density).roundToInt()
+                view.setPadding(padH, padV, padH, padV)
+                bindArtworkOrAppIcon(expandedArtworkView, currentMediaArtwork, event.packageName)
+                expandedMediaTitleView?.text = event.title
+                expandedMediaArtistView?.text = event.artist
+                prevButton?.visibility = if (event.canSkipPrevious) View.VISIBLE else View.GONE
+                nextButton?.visibility = if (event.canSkipNext) View.VISIBLE else View.GONE
+                val showPlayPause = (event.isPlaying && event.canPause) || (!event.isPlaying && event.canPlay)
+                playPauseButton?.apply {
+                    visibility = if (showPlayPause) View.VISIBLE else View.GONE
+                    setImageResource(
+                        if (event.isPlaying) android.R.drawable.ic_media_pause
+                        else android.R.drawable.ic_media_play
+                    )
+                    contentDescription = if (event.isPlaying) "Pause" else "Play"
+                }
+                expandedMediaRow?.visibility = View.VISIBLE
+                view.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = placement.cornerRadiusPx
+                    setColor(bgHex.toColorInt())
+                    setStroke((1f * density).toInt().coerceAtLeast(1), strokeHex.toColorInt())
+                }
+            }
+
+            mode == OverlayIslandMode.ACTIVE && event is PulseEvent.Notification -> {
+                view.orientation = LinearLayout.HORIZONTAL
+                view.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                val padEnd = (8f * density).toInt()
+                view.setPadding(0, 0, padEnd, 0)
+                appIconView?.apply {
+                    visibility = View.VISIBLE
+                    contentDescription = "Notification from ${event.appName}"
+                    bindAppIconOnly(this, event.packageName, android.R.drawable.ic_popup_reminder)
+                }
+                view.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = placement.cornerRadiusPx
+                    setColor(bgHex.toColorInt())
+                    setStroke((1f * density).toInt().coerceAtLeast(1), strokeHex.toColorInt())
+                }
+            }
+
+            else -> {
+                view.orientation = LinearLayout.VERTICAL
+                view.gravity = Gravity.CENTER
+                val padH = (currentAppearance.islandSize.horizontalPaddingDp * density).toInt()
+                val padV = (8f * density).toInt()
+                view.setPadding(padH, padV, padH, padV)
+                titleView?.visibility = View.VISIBLE
+                subtitleView?.visibility = if (mode == OverlayIslandMode.EXPANDED) View.VISIBLE else View.GONE
+                titleView?.text = when (event) {
+                    is PulseEvent.Notification -> if (event.isAiSummary) {
+                        "${event.appName} • AI summary"
+                    } else {
+                        event.title
+                    }
+                    null -> ""
+                    else -> event.title
+                }
+                subtitleView?.text = when (event) {
+                    is PulseEvent.Notification -> when {
+                        event.previewRedacted -> "${event.appName} • Hidden for privacy"
+                        event.isAiSummary -> "${event.subtitle} (on-device)"
+                        else -> event.subtitle
+                    }
+                    null -> ""
                     else -> event.subtitle
                 }
-                null -> ""
-                else -> event.subtitle
-            }
-            // In expanded real-notification mode, widen the text tap target so tapping anywhere
-            // on the notification title/body invokes the original contentIntent directly.
-            val openClickListener: View.OnClickListener? =
-                if (mode == OverlayIslandMode.EXPANDED &&
-                    event is PulseEvent.Notification &&
-                    event.conversationKey != null &&
-                    event.hasOriginalAction
-                ) {
-                    val key = event.conversationKey!!
-                    View.OnClickListener {
-                        if (currentAppearance.hapticsEnabled) {
-                            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                val openClickListener: View.OnClickListener? =
+                    if (mode == OverlayIslandMode.EXPANDED &&
+                        event is PulseEvent.Notification &&
+                        event.conversationKey != null &&
+                        event.hasOriginalAction
+                    ) {
+                        val key = event.conversationKey!!
+                        View.OnClickListener {
+                            performTapHaptic(it)
+                            try {
+                                interactionCallbacks.onOpenNotification(
+                                    conversationKey = key,
+                                    source = NotificationOpenSource.OVERLAY_EXPANDED_TAP
+                                )
+                                recordTapDiagnostic("NOTIFICATION_CONTENT", "OPEN_NOTIFICATION", "DISPATCHED")
+                            } catch (t: Throwable) {
+                                recordTapDiagnostic("NOTIFICATION_CONTENT", "OPEN_NOTIFICATION", "FAILED", t.javaClass.simpleName)
+                            }
                         }
-                        interactionCallbacks.onOpenNotification(
-                            conversationKey = key,
-                            source = NotificationOpenSource.OVERLAY_EXPANDED_TAP
-                        )
+                    } else {
+                        null
                     }
+                val textWidth = if (openClickListener != null) {
+                    LinearLayout.LayoutParams.MATCH_PARENT
                 } else {
-                    null
+                    LinearLayout.LayoutParams.WRAP_CONTENT
                 }
-            val textWidth = if (openClickListener != null) {
-                LinearLayout.LayoutParams.MATCH_PARENT
-            } else {
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                titleView?.apply {
+                    layoutParams = LinearLayout.LayoutParams(textWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    gravity = if (openClickListener != null) Gravity.CENTER_HORIZONTAL else Gravity.START
+                    setOnClickListener(openClickListener)
+                    isClickable = openClickListener != null
+                }
+                subtitleView?.apply {
+                    layoutParams = LinearLayout.LayoutParams(textWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    gravity = if (openClickListener != null) Gravity.CENTER_HORIZONTAL else Gravity.START
+                    setOnClickListener(openClickListener)
+                    isClickable = openClickListener != null
+                }
+                view.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = placement.cornerRadiusPx
+                    setColor(bgHex.toColorInt())
+                    setStroke((1f * density).toInt().coerceAtLeast(1), strokeHex.toColorInt())
+                }
             }
-            titleView?.apply {
-                layoutParams = LinearLayout.LayoutParams(textWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
-                gravity = if (openClickListener != null) Gravity.CENTER_HORIZONTAL else Gravity.START
-                setOnClickListener(openClickListener)
-                isClickable = openClickListener != null
-            }
-            subtitleView?.apply {
-                layoutParams = LinearLayout.LayoutParams(textWidth, LinearLayout.LayoutParams.WRAP_CONTENT)
-                gravity = if (openClickListener != null) Gravity.CENTER_HORIZONTAL else Gravity.START
-                setOnClickListener(openClickListener)
-                isClickable = openClickListener != null
-            }
-            view.background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = placement.cornerRadiusPx
-                setColor(bgHex.toColorInt())
-                setStroke((1f * density).toInt().coerceAtLeast(1), strokeHex.toColorInt())
-            }
+        }
+    }
+
+    private fun bindArtworkOrAppIcon(view: ImageView?, artwork: Bitmap?, packageName: String?) {
+        view ?: return
+        if (artwork != null && !artwork.isRecycled) {
+            view.setImageBitmap(artwork)
+        } else {
+            bindAppIconOnly(view, packageName)
+        }
+    }
+
+    private fun bindAppIconOnly(
+        view: ImageView?,
+        packageName: String?,
+        fallbackResId: Int = android.R.drawable.ic_media_play
+    ) {
+        view ?: return
+        val drawable = packageName?.let { pkg ->
+            runCatching { context.packageManager.getApplicationIcon(pkg) }.getOrNull()
+        }
+        if (drawable != null) {
+            view.setImageDrawable(drawable)
+        } else {
+            view.setImageResource(fallbackResId)
         }
     }
 
@@ -840,6 +1232,17 @@ class OverlayController(
             PrivacyLogger.w(TAG, "Error removing overlay view: ${t.javaClass.simpleName}")
         } finally {
             overlayView = null
+            compactMediaRow = null
+            mediaArtworkView = null
+            mediaCameraSpacer = null
+            mediaAppIconView = null
+            expandedMediaRow = null
+            expandedArtworkView = null
+            expandedMediaTitleView = null
+            expandedMediaArtistView = null
+            prevButton = null
+            playPauseButton = null
+            nextButton = null
             appIconView = null
             titleView = null
             subtitleView = null

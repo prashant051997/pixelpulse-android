@@ -78,7 +78,9 @@ sealed interface PulseEvent {
         val canPause: Boolean = false,
         val canSkipNext: Boolean = false,
         val canSkipPrevious: Boolean = false,
-        val hasSessionActivity: Boolean = false
+        val hasSessionActivity: Boolean = false,
+        val hasArtwork: Boolean = false,
+        val artworkVersion: Long = 0L
     ) : PulseEvent {
         override val slotKey: String = "media"
         override val containsSensitiveUserText: Boolean = false

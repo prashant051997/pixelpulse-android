@@ -3,6 +3,7 @@ package com.pixelpulse.android
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.provider.Settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,6 +13,7 @@ import com.pixelpulse.android.core.appearance.AppearancePreferences
 import com.pixelpulse.android.core.events.EventRouter
 import com.pixelpulse.android.core.events.IslandRoutingState
 import com.pixelpulse.android.core.events.PulseEvent
+import com.pixelpulse.android.core.layout.IslandTapDiagnostics
 import com.pixelpulse.android.core.layout.OverlayPlacement
 import com.pixelpulse.android.core.media.MediaControlAction
 import com.pixelpulse.android.core.media.MediaPlaybackSnapshot
@@ -70,7 +72,9 @@ data class PixelPulseUiState(
     val notificationPreferences: NotificationPrivacyPreferences = NotificationPrivacyPreferences(),
     val notificationGroups: List<NotificationConversationGroup> = emptyList(),
     val lastNotificationLaunchDiagnostics: NotificationLaunchDiagnostics? = null,
+    val lastIslandTapDiagnostics: IslandTapDiagnostics? = null,
     val activeMediaSession: MediaPlaybackSnapshot? = null,
+    val activeMediaArtwork: Bitmap? = null,
     val localAiStatus: LocalAvailabilityStatus = LocalAvailabilityStatus(
         state = LocalModelState.NOT_CHECKED,
         detail = "Not checked yet."
@@ -112,7 +116,9 @@ class PixelPulseViewModel @Inject constructor(
             notificationPreferences = notificationRepository.preferences.value,
             notificationGroups = notificationRepository.groups.value,
             lastNotificationLaunchDiagnostics = notificationRepository.lastLaunchDiagnostics.value,
+            lastIslandTapDiagnostics = overlayController.lastTapDiagnostics.value,
             activeMediaSession = mediaSessionMonitor.activeSession.value,
+            activeMediaArtwork = mediaSessionMonitor.activeArtwork.value,
             cloudConsentState = consentManager.state.value
         )
     )
@@ -133,6 +139,14 @@ class PixelPulseViewModel @Inject constructor(
                 source: NotificationOpenSource
             ) {
                 openOriginalNotification(conversationKey, source, activityContext = null)
+            }
+
+            override fun onOpenMediaApp(target: String) {
+                openActiveMediaApp(activityContext = null)
+            }
+
+            override fun onMediaControl(action: MediaControlAction) {
+                sendMediaControl(action)
             }
 
             override fun onOpenApp() {
@@ -179,6 +193,11 @@ class PixelPulseViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            overlayController.lastTapDiagnostics.collect { diag ->
+                _uiState.update { it.copy(lastIslandTapDiagnostics = diag) }
+            }
+        }
+        viewModelScope.launch {
             summarizationEngine.capability.collect { cap ->
                 availabilityCoordinator.syncFromEngine(cap)
                 _uiState.update {
@@ -212,6 +231,12 @@ class PixelPulseViewModel @Inject constructor(
         viewModelScope.launch {
             mediaSessionMonitor.activeSession.collect { session ->
                 _uiState.update { it.copy(activeMediaSession = session) }
+            }
+        }
+        viewModelScope.launch {
+            mediaSessionMonitor.activeArtwork.collect { bitmap ->
+                _uiState.update { it.copy(activeMediaArtwork = bitmap) }
+                overlayController.updateMediaArtwork(bitmap)
             }
         }
         viewModelScope.launch {
@@ -308,6 +333,15 @@ class PixelPulseViewModel @Inject constructor(
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         clipboard.setPrimaryClip(android.content.ClipData.newPlainText("PixelPulse Notification Launch Diagnostics", report))
         showBanner("Notification launch diagnostics copied.")
+        return report
+    }
+
+    fun copyIslandTapDiagnostics(): String {
+        val report = _uiState.value.lastIslandTapDiagnostics?.formatPlainText()
+            ?: "No island tap attempts recorded yet."
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("PixelPulse Island Tap Diagnostics", report))
+        showBanner("Island tap diagnostics copied.")
         return report
     }
 

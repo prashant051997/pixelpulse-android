@@ -200,6 +200,7 @@ class MainActivity : ComponentActivity() {
                                         activityContext = this@MainActivity
                                     )
                                 },
+                                onOpenMediaApp = { viewModel.openActiveMediaApp(this@MainActivity) },
                                 onMediaControl = viewModel::sendMediaControl,
                                 onCheckLocalAi = { viewModel.checkLocalAiAvailability(force = true) },
                                 onOpenIsland = {
@@ -363,6 +364,7 @@ class MainActivity : ComponentActivity() {
                                 onCopyCameraDiagnostics = { viewModel.copyCameraDiagnostics() },
                                 onRefreshCameraDiagnostics = viewModel::refreshCameraDiagnostics,
                                 onCopyNotificationDiagnostics = { viewModel.copyNotificationLaunchDiagnostics() },
+                                onCopyTapDiagnostics = { viewModel.copyIslandTapDiagnostics() },
                                 onBack = { navController.popBackStack() }
                             )
                         }

@@ -213,6 +213,22 @@ fun AiPreferencesScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (state.isCheckingLocalAi) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                androidx.compose.material3.CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Text(
+                                    text = "Checking Gemini Nano availability…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                         if (capability.state == NanoCapabilityState.DOWNLOADING && capability.totalBytesToDownload > 0L) {
                             val progress = (capability.downloadedBytes.toFloat() / capability.totalBytesToDownload.toFloat()).coerceIn(0f, 1f)
                             androidx.compose.material3.LinearProgressIndicator(
@@ -565,6 +581,7 @@ fun DeveloperToolsScreen(
     onCopyCameraDiagnostics: () -> Unit,
     onRefreshCameraDiagnostics: () -> Unit,
     onCopyNotificationDiagnostics: () -> Unit,
+    onCopyTapDiagnostics: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -572,6 +589,8 @@ fun DeveloperToolsScreen(
         ?: "Diagnostics unavailable — tap Refresh."
     val notifDiagnosticsText = state.lastNotificationLaunchDiagnostics?.formatPlainText()
         ?: "No notification open attempts yet. Tap a notification card, Open button, or overlay notification to record diagnostics (never logs message text)."
+    val tapDiagnosticsText = state.lastIslandTapDiagnostics?.formatPlainText()
+        ?: "No overlay taps recorded yet. Tap the floating island to capture privacy-safe diagnostics."
 
     LazyColumn(
         modifier = modifier
@@ -587,6 +606,43 @@ fun DeveloperToolsScreen(
                 }
                 Text("Developer tools", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
                 TextButton(onClick = onClearAllEvents) { Text("Clear") }
+            }
+        }
+
+        // Privacy-safe island tap diagnostics
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Island tap diagnostics",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = PixelPulseThemeDefaults.semanticColors.info
+                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest
+                    ) {
+                        Text(
+                            text = tapDiagnosticsText,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                    Button(
+                        onClick = onCopyTapDiagnostics,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("COPY ISLAND TAP DIAGNOSTICS")
+                    }
+                }
             }
         }
 

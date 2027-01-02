@@ -457,7 +457,8 @@ object CutoutAwareLayoutStrategy {
         extraTopSpacingDp: Float = 0f,
         idleMarginDp: Float = DEFAULT_IDLE_MARGIN_DP,
         expandedHeightDp: Float = EXPANDED_DEFAULT_HEIGHT_DP,
-        compactNotificationIconOnly: Boolean = false
+        compactNotificationIconOnly: Boolean = false,
+        compactMediaCutoutPair: Boolean = false
     ): OverlayPlacement {
         val safeDensity = snapshot.density.coerceAtLeast(1f)
         val extraOffsetPx = (extraTopSpacingDp.coerceIn(0f, 32f) * safeDensity).roundToInt()
@@ -497,7 +498,24 @@ object CutoutAwareLayoutStrategy {
             }
 
             OverlayIslandMode.ACTIVE -> {
-                if (compactNotificationIconOnly) {
+                if (compactMediaCutoutPair) {
+                    // Compact media island: [thumbnail LEFT] [unobstructed camera CENTER] [app icon RIGHT].
+                    // No song title, no artist, no waveform, no progress bar, no oversized pill.
+                    val slotPx = (24f * safeDensity).roundToInt()
+                    val innerGapPx = (8f * safeDensity).roundToInt()
+                    val edgePadPx = (6f * safeDensity).roundToInt()
+                    val sideWingPx = slotPx + innerGapPx + edgePadPx
+                    overlayWidthPx = (ringDiameterPx + sideWingPx * 2)
+                        .coerceIn(ringDiameterPx, maxHorizontalAllowed)
+                    overlayHeightPx = ringDiameterPx
+                    val clampedMinX = safeMinX.coerceAtMost(max(0, snapshot.screenWidthPx - overlayWidthPx))
+                    val clampedMaxX = max(clampedMinX, snapshot.screenWidthPx - horizontalMarginPx - overlayWidthPx)
+                    // Center symmetrically on the physical camera aperture so it never gets covered.
+                    xPx = (anchorCenterX - overlayWidthPx / 2).coerceIn(clampedMinX, clampedMaxX)
+                    yPx = (anchorCenterY - ringDiameterPx / 2 + extraOffsetPx)
+                        .coerceIn(0, max(0, snapshot.screenHeightPx - overlayHeightPx))
+                    cornerRadiusPx = overlayHeightPx / 2f
+                } else if (compactNotificationIconOnly) {
                     // Compact notification pill: camera space + ONE small app icon, zero text.
                     val iconSlotPx = (24f * safeDensity).roundToInt()
                     val padPx = (10f * safeDensity).roundToInt()

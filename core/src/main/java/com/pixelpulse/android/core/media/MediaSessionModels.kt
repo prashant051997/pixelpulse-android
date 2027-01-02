@@ -28,6 +28,8 @@ data class MediaPlaybackSnapshot(
     val canSkipNext: Boolean = false,
     val canSkipPrevious: Boolean = false,
     val hasSessionActivity: Boolean = false,
+    val hasArtwork: Boolean = false,
+    val artworkVersion: Long = 0L,
     val lastUpdatedMillis: Long = 0L
 ) {
     val progressFraction: Float

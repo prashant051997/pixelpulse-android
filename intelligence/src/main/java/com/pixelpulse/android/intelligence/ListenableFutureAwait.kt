@@ -22,7 +22,8 @@ internal suspend fun <T> ListenableFuture<T>.awaitCancellable(): T {
         }
     }
     return suspendCancellableCoroutine { cont ->
-        cont.invokeOnCancellation { cancel(true) }
+        // Avoid sending Thread.interrupt() into ML Kit / AICore binder worker threads.
+        cont.invokeOnCancellation { cancel(false) }
         addListener(
             {
                 if (!cont.isActive) return@addListener

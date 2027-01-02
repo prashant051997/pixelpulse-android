@@ -1,14 +1,10 @@
 package com.pixelpulse.android.island
 
+import android.graphics.Bitmap
+import android.widget.ImageView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -17,6 +13,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -48,28 +45,37 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.pixelpulse.android.core.appearance.AppearancePreferences
 import com.pixelpulse.android.core.appearance.IslandAnimationStyle
 import com.pixelpulse.android.core.appearance.IslandSurfaceStyle
 import com.pixelpulse.android.core.events.PulseEvent
+import com.pixelpulse.android.core.events.PulseEventSource
 import com.pixelpulse.android.core.media.MediaControlAction
 import com.pixelpulse.android.core.theme.PixelPulseColors
 
 /**
- * Interactive floating island preview with realistic animations, appearance customization,
- * and optional subtle haptics. Clearly reflects a simulated phone header.
+ * Interactive floating island preview matching the minimal Pixel-style overlay:
+ * - Idle: compact circular AMOLED-black ring around the camera cutout.
+ * - Compact Media: thumbnail artwork LEFT of camera, actual app icon RIGHT of camera.
+ *   ZERO song title, artist, waveform, progress bar, or oversized capsule in compact mode.
+ * - Compact Notification: one small originating app icon beside the camera.
+ * - Expanded Media: artwork, title, artist/channel, and advertised MediaController controls.
  */
 @Composable
 fun PulseIslandPreviewCard(
@@ -82,7 +88,9 @@ fun PulseIslandPreviewCard(
     appearance: AppearancePreferences = AppearancePreferences(),
     showSimulatedBadge: Boolean = true,
     helperText: String? = null,
+    mediaArtwork: Bitmap? = null,
     onOpenNotification: ((String) -> Unit)? = null,
+    onOpenMediaApp: (() -> Unit)? = null,
     onMediaControl: ((MediaControlAction) -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
@@ -104,7 +112,6 @@ fun PulseIslandPreviewCard(
                 .padding(horizontal = 16.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Simulated Pixel top edge: clock (left), camera cutout anchor (center), preview tag (right)
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.TopCenter
@@ -138,13 +145,12 @@ fun PulseIslandPreviewCard(
                     }
                 }
 
-                // Island expands directly from the camera cutout anchor
                 Box(
                     modifier = Modifier.padding(top = (appearance.extraTopSpacingDp * 0.4f).dp),
                     contentAlignment = Alignment.TopCenter
                 ) {
                     AnimatedContent(
-                        targetState = Pair(isExpanded, activeEvent?.id),
+                        targetState = Triple(isExpanded, activeEvent?.id, (activeEvent as? PulseEvent.Media)?.artworkVersion ?: 0L),
                         transitionSpec = {
                             when (appearance.animationStyle) {
                                 IslandAnimationStyle.MINIMAL -> {
@@ -173,15 +179,22 @@ fun PulseIslandPreviewCard(
                             }
                         },
                         label = "IslandActivityTransition"
-                    ) { (expanded, _) ->
+                    ) { (expanded, _, _) ->
                         if (!expanded) {
                             CompactIslandPill(
                                 event = activeEvent,
                                 queuedCount = queuedCount,
                                 appearance = appearance,
+                                mediaArtwork = mediaArtwork,
                                 onClick = {
                                     triggerHaptic()
                                     onToggleExpanded()
+                                },
+                                onOpenMediaApp = onOpenMediaApp?.let { cb ->
+                                    {
+                                        triggerHaptic()
+                                        cb()
+                                    }
                                 }
                             )
                         } else {
@@ -189,6 +202,7 @@ fun PulseIslandPreviewCard(
                                 event = activeEvent,
                                 queuedCount = queuedCount,
                                 appearance = appearance,
+                                mediaArtwork = mediaArtwork,
                                 onCollapse = {
                                     triggerHaptic()
                                     onToggleExpanded()
@@ -201,6 +215,12 @@ fun PulseIslandPreviewCard(
                                     { key ->
                                         triggerHaptic()
                                         callback(key)
+                                    }
+                                },
+                                onOpenMediaApp = onOpenMediaApp?.let { cb ->
+                                    {
+                                        triggerHaptic()
+                                        cb()
                                     }
                                 },
                                 onMediaControl = onMediaControl?.let { callback ->
@@ -232,12 +252,14 @@ private fun CompactIslandPill(
     event: PulseEvent?,
     queuedCount: Int,
     appearance: AppearancePreferences,
-    onClick: () -> Unit
+    mediaArtwork: Bitmap?,
+    onClick: () -> Unit,
+    onOpenMediaApp: (() -> Unit)? = null
 ) {
     val accent = eventAccentColor(event)
-    val (surfaceColor, borderColor) = pillColors(appearance.surfaceStyle, accent)
+    val (surfaceColor, _) = pillColors(appearance.surfaceStyle, accent)
 
-    // Idle state: match camera cutout diameter tightly with configurable margin — never a wide pill.
+    // Idle state: compact circular camera ring.
     if (event == null) {
         val idleSize = (22f + appearance.idleMarginDp * 2f).dp
         Surface(
@@ -261,7 +283,54 @@ private fun CompactIslandPill(
         return
     }
 
-    // Compact notification state: ONE small originating app icon beside the camera — no wide text banner.
+    // Compact media state: [thumbnail LEFT] [camera CENTER] [app icon RIGHT].
+    // Zero title, artist, waveform, progress bar, or wide text capsule.
+    if (event is PulseEvent.Media) {
+        Surface(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .clickable(onClick = onClick),
+            shape = RoundedCornerShape(999.dp),
+            color = PixelPulseColors.AmoledBlack
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MediaArtworkOrAppIcon(
+                    artwork = mediaArtwork,
+                    packageName = event.packageName,
+                    size = 22.dp,
+                    contentDescription = "Media artwork",
+                    modifier = if (onOpenMediaApp != null) {
+                        Modifier.clickable(onClick = onOpenMediaApp)
+                    } else {
+                        Modifier
+                    }
+                )
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF0A0D12))
+                )
+                AppPackageIcon(
+                    packageName = event.packageName,
+                    size = 22.dp,
+                    contentDescription = event.appName ?: "Media app",
+                    modifier = if (onOpenMediaApp != null) {
+                        Modifier.clickable(onClick = onOpenMediaApp)
+                    } else {
+                        Modifier
+                    }
+                )
+            }
+        }
+        return
+    }
+
+    // Compact notification state: ONE small originating app icon beside the camera.
     if (event is PulseEvent.Notification) {
         Surface(
             modifier = Modifier
@@ -316,22 +385,19 @@ private fun CompactIslandPill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            when (event) {
-                is PulseEvent.Media -> AnimatedEqualizerBars(color = accent, isPlaying = event.isPlaying)
-                else -> Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(accent.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = eventIcon(event),
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(13.dp)
-                    )
-                }
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = eventIcon(event),
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(13.dp)
+                )
             }
 
             Text(
@@ -375,9 +441,11 @@ private fun ExpandedIslandSurface(
     event: PulseEvent?,
     queuedCount: Int,
     appearance: AppearancePreferences,
+    mediaArtwork: Bitmap?,
     onCollapse: () -> Unit,
     onDismissEvent: (String) -> Unit,
     onOpenNotification: ((String) -> Unit)? = null,
+    onOpenMediaApp: (() -> Unit)? = null,
     onMediaControl: ((MediaControlAction) -> Unit)? = null
 ) {
     val accent = eventAccentColor(event)
@@ -409,19 +477,34 @@ private fun ExpandedIslandSurface(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(accent.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = eventIcon(event),
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(20.dp)
+                if (event is PulseEvent.Media) {
+                    MediaArtworkOrAppIcon(
+                        artwork = mediaArtwork,
+                        packageName = event.packageName,
+                        size = 44.dp,
+                        contentDescription = event.appName ?: "Media artwork",
+                        cornerRadius = 10.dp,
+                        modifier = if (onOpenMediaApp != null) {
+                            Modifier.clickable(onClick = onOpenMediaApp)
+                        } else {
+                            Modifier
+                        }
                     )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = eventIcon(event),
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -456,7 +539,7 @@ private fun ExpandedIslandSurface(
                             contentDescription = if (event is PulseEvent.Notification && event.conversationKey != null) {
                                 "Dismiss notification"
                             } else {
-                                "Dismiss preview"
+                                "Dismiss"
                             },
                             tint = PixelPulseColors.OnAmoledMuted
                         )
@@ -483,63 +566,69 @@ private fun ExpandedIslandSurface(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        if (event.source == com.pixelpulse.android.core.events.PulseEventSource.SYSTEM_PUBLIC_API &&
-                            onMediaControl != null
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            if (event.canSkipPrevious) {
-                                IconButton(onClick = { onMediaControl(MediaControlAction.PREVIOUS) }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.SkipPrevious,
-                                        contentDescription = "Previous",
-                                        tint = PixelPulseColors.OnAmoled
-                                    )
+                            if (event.source == PulseEventSource.SYSTEM_PUBLIC_API && onMediaControl != null) {
+                                if (event.canSkipPrevious) {
+                                    IconButton(onClick = { onMediaControl(MediaControlAction.PREVIOUS) }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SkipPrevious,
+                                            contentDescription = "Previous",
+                                            tint = PixelPulseColors.OnAmoled
+                                        )
+                                    }
                                 }
+                                if (event.isPlaying && event.canPause) {
+                                    IconButton(onClick = { onMediaControl(MediaControlAction.PAUSE) }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Pause,
+                                            contentDescription = "Pause",
+                                            tint = accent
+                                        )
+                                    }
+                                } else if (!event.isPlaying && event.canPlay) {
+                                    IconButton(onClick = { onMediaControl(MediaControlAction.PLAY) }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = "Play",
+                                            tint = accent
+                                        )
+                                    }
+                                }
+                                if (event.canSkipNext) {
+                                    IconButton(onClick = { onMediaControl(MediaControlAction.NEXT) }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SkipNext,
+                                            contentDescription = "Next",
+                                            tint = PixelPulseColors.OnAmoled
+                                        )
+                                    }
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = if (event.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
-                            if (event.isPlaying && event.canPause) {
-                                IconButton(onClick = { onMediaControl(MediaControlAction.PAUSE) }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Pause,
-                                        contentDescription = "Pause",
-                                        tint = accent
-                                    )
+                        }
+                        if (event.packageName != null) {
+                            AppPackageIcon(
+                                packageName = event.packageName,
+                                size = 24.dp,
+                                contentDescription = event.appName ?: "Open media app",
+                                modifier = if (onOpenMediaApp != null) {
+                                    Modifier.clickable(onClick = onOpenMediaApp)
+                                } else {
+                                    Modifier
                                 }
-                            } else if (!event.isPlaying && event.canPlay) {
-                                IconButton(onClick = { onMediaControl(MediaControlAction.PLAY) }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PlayArrow,
-                                        contentDescription = "Play",
-                                        tint = accent
-                                    )
-                                }
-                            }
-                            if (event.canSkipNext) {
-                                IconButton(onClick = { onMediaControl(MediaControlAction.NEXT) }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.SkipNext,
-                                        contentDescription = "Next",
-                                        tint = PixelPulseColors.OnAmoled
-                                    )
-                                }
-                            }
-                        } else {
-                            Icon(
-                                imageVector = if (event.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(20.dp)
                             )
                         }
-                        LinearProgressIndicator(
-                            progress = { event.progressFraction.coerceIn(0f, 1f) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(999.dp)),
-                            color = accent,
-                            trackColor = Color.White.copy(alpha = 0.14f)
-                        )
                     }
                 }
 
@@ -587,7 +676,7 @@ private fun ExpandedIslandSurface(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = PixelPulseColors.OnAmoledMuted
                             )
-                            androidx.compose.material3.TextButton(onClick = onCollapse) {
+                            TextButton(onClick = onCollapse) {
                                 Text("Collapse", color = PixelPulseColors.OnAmoled)
                             }
                         }
@@ -610,43 +699,75 @@ private fun ExpandedIslandSurface(
 }
 
 @Composable
-private fun AnimatedEqualizerBars(
-    color: Color,
-    isPlaying: Boolean
+private fun MediaArtworkOrAppIcon(
+    artwork: Bitmap?,
+    packageName: String?,
+    size: Dp,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 999.dp
 ) {
-    val transition = rememberInfiniteTransition(label = "EqBars")
-    val bar1 by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(420, easing = LinearEasing), RepeatMode.Reverse),
-        label = "Bar1"
-    )
-    val bar2 by transition.animateFloat(
-        initialValue = 0.9f,
-        targetValue = 0.3f,
-        animationSpec = infiniteRepeatable(tween(520, easing = LinearEasing), RepeatMode.Reverse),
-        label = "Bar2"
-    )
-    val bar3 by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(tween(380, easing = LinearEasing), RepeatMode.Reverse),
-        label = "Bar3"
-    )
+    if (artwork != null && !artwork.isRecycled) {
+        Image(
+            bitmap = artwork.asImageBitmap(),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+                .size(size)
+                .clip(RoundedCornerShape(cornerRadius))
+        )
+    } else {
+        AppPackageIcon(
+            packageName = packageName,
+            size = size,
+            contentDescription = contentDescription,
+            modifier = modifier,
+            cornerRadius = cornerRadius
+        )
+    }
+}
 
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.height(14.dp)
-    ) {
-        val heights = if (isPlaying) listOf(bar1, bar2, bar3) else listOf(0.4f, 0.55f, 0.35f)
-        heights.forEach { fraction ->
-            Box(
-                modifier = Modifier
-                    .width(2.5.dp)
-                    .height((14f * fraction).dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(color)
+@Composable
+private fun AppPackageIcon(
+    packageName: String?,
+    size: Dp,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 999.dp
+) {
+    if (!packageName.isNullOrBlank()) {
+        AndroidView(
+            factory = { ctx ->
+                ImageView(ctx).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    this.contentDescription = contentDescription
+                }
+            },
+            update = { view ->
+                val icon = runCatching { view.context.packageManager.getApplicationIcon(packageName) }.getOrNull()
+                if (icon != null) {
+                    view.setImageDrawable(icon)
+                } else {
+                    view.setImageResource(android.R.drawable.ic_media_play)
+                }
+            },
+            modifier = modifier
+                .size(size)
+                .clip(RoundedCornerShape(cornerRadius))
+        )
+    } else {
+        Box(
+            modifier = modifier
+                .size(size)
+                .clip(RoundedCornerShape(cornerRadius))
+                .background(PixelPulseColors.PulseCyan.copy(alpha = 0.2f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MusicNote,
+                contentDescription = contentDescription,
+                tint = PixelPulseColors.PulseCyan,
+                modifier = Modifier.size(size * 0.6f)
             )
         }
     }
