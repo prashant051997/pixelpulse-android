@@ -110,6 +110,6 @@ class MediaAndDiagnosticsRegressionTest {
         assertTrue(text.contains("Callback invoked: true"))
         assertTrue(text.contains("State updated: true"))
         assertTrue(text.contains("WindowManager updated: true"))
-        assertTrue(text.contains("Result: DISPATCHED"))
+        assertTrue(text.contains("Action result: DISPATCHED"))
     }
 }

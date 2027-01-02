@@ -160,8 +160,11 @@ object MediaSessionSelector {
         selectBestIndex(sessions)?.let { sessions[it] }
 
     fun selectBestIndex(sessions: List<MediaPlaybackSnapshot>): Int? {
-        if (sessions.isEmpty()) return null
-        return sessions.indices.maxWithOrNull(
+        val eligible = sessions.indices.filter { idx ->
+            sessions[idx].isPlaying || sessions[idx].title.isNotBlank()
+        }
+        if (eligible.isEmpty()) return null
+        return eligible.maxWithOrNull(
             compareBy<Int>(
                 { if (sessions[it].isPlaying) 1 else 0 },
                 { if (sessions[it].title.isNotBlank()) 1 else 0 },

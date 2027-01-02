@@ -33,7 +33,7 @@ data class IslandTapDiagnostics(
         appendLine("- Callback invoked: $callbackInvoked")
         appendLine("- State updated: $stateUpdated")
         appendLine("- WindowManager updated: $windowManagerUpdated")
-        appendLine("- Result: $actionResult")
+        appendLine("- Action result: $actionResult")
         appendLine("- Failure reason: ${failureReason ?: "none"}")
     }.trimEnd()
 }
