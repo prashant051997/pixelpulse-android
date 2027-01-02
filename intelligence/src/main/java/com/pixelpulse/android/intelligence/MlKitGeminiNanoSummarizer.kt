@@ -598,9 +598,9 @@ class MlKitGeminiNanoSummarizer internal constructor(
 
     private fun mapThrowableToCapability(t: Throwable): NanoCapabilityStatus = when (t) {
         is GenAiException -> mapGenAiErrorCode(t.errorCode)
-        is SecurityException, is IllegalStateException -> NanoCapabilityStatus(
+        is SecurityException -> NanoCapabilityStatus(
             state = NanoCapabilityState.ERROR,
-            detail = "On-device AI error (${t.javaClass.simpleName}). Check Gemini diagnostics."
+            detail = "On-device AI permission/runtime error (${t.javaClass.simpleName}). Check Gemini diagnostics."
         )
         else -> NanoCapabilityStatus(
             state = NanoCapabilityState.TEMPORARILY_UNAVAILABLE,

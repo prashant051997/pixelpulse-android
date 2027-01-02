@@ -160,7 +160,7 @@ class NanoDiagnosticsAndConcurrencyTest {
                 if (attempt.incrementAndGet() == 1) {
                     ControllableFuture<Int>().apply { complete(FeatureStatus.AVAILABLE) }
                 } else {
-                    ControllableFuture<Int>().apply { fail(IllegalStateException("AICore service disconnected")) }
+                    ControllableFuture<Int>().apply { fail(SecurityException("AICore binding denied")) }
                 }
             }
         }
@@ -176,12 +176,12 @@ class NanoDiagnosticsAndConcurrencyTest {
         assertEquals(NanoCapabilityState.ERROR, diag.availabilityState)
         assertEquals(NanoOperationStatus.IDLE, diag.operationStatus)
         assertEquals(NanoLifecycleState.RETIRED_RETRYABLE, diag.lifecycleState)
-        assertEquals("java.lang.IllegalStateException", diag.lastExceptionClass)
+        assertEquals("java.lang.SecurityException", diag.lastExceptionClass)
         assertNotNull(diag.lastStackTrace)
         val text = diag.formatPlainText()
         assertTrue(text.contains(GeminiNanoDiagnostics.MLKIT_SUMMARIZATION_VERSION))
         assertTrue(text.contains("Last-known verified state: READY"))
-        assertTrue(text.contains("java.lang.IllegalStateException"))
+        assertTrue(text.contains("java.lang.SecurityException"))
         assertTrue(text.contains("Stack trace"))
     }
 

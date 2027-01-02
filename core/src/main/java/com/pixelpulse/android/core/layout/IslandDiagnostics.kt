@@ -25,6 +25,7 @@ data class IslandTapDiagnostics(
         appendLine("=============================")
         appendLine("- Stage: $touchEventStage")
         appendLine("- Island mode: $islandMode")
+        appendLine("- Tap received: $tapReceived")
         appendLine("- ACTION_DOWN received: $actionDownReceived")
         appendLine("- ACTION_UP received: $actionUpReceived")
         appendLine("- Tap recognized: $tapRecognized")
